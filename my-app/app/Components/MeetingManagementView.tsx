@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { buildAuthHeaders, getApiBase } from '../lib/apiBase';
 import { BRANCH_LOCATIONS, resolveBranchCode } from '../constants/branches';
@@ -740,40 +740,149 @@ function preferPre10Meeting(a: ViewMeeting, b: ViewMeeting): ViewMeeting {
   return a.key >= b.key ? a : b;
 }
 
+/** CRM-style board card: one per lead+kind, latest on face, older attempts in history. */
+type MeetingCard = {
+  key: string;
+  attemptKind: 'pre10' | 'drr' | 'single';
+  latest: ViewMeeting;
+  history: ViewMeeting[];
+  attempts: ViewMeeting[];
+};
+
+function sortAttemptsNewestFirst(rows: ViewMeeting[]): ViewMeeting[] {
+  return [...rows].sort((a, b) => {
+    if (a.day !== b.day) return a.day < b.day ? 1 : -1;
+    if (a.minutes == null && b.minutes == null) return (b.id ?? 0) - (a.id ?? 0);
+    if (a.minutes == null) return 1;
+    if (b.minutes == null) return -1;
+    if (a.minutes !== b.minutes) return a.minutes < b.minutes ? 1 : -1;
+    return (b.id ?? 0) - (a.id ?? 0);
+  });
+}
+
+function toSingleMeetingCard(meeting: ViewMeeting): MeetingCard {
+  return {
+    key: `single|${meeting.key}`,
+    attemptKind: 'single',
+    latest: meeting,
+    history: [],
+    attempts: [meeting],
+  };
+}
+
 /**
- * Pre 10% board dedupe (date-range safe):
- * - same lead+day → one row (CRM/backfill junk)
- * - multiple Successful (non-DRR) across days → one row (reschedule leftovers)
- * - other days in the selected range stay visible
- * DRR: one row per lead+day (includes cancelled leftovers so they don't look like extra Pre 10%).
- * Drop orphan "design meeting" junk entirely.
+ * Same as CRM Meeting Management:
+ * - Pre-10 / DRR → one grouped card per lead+kind (latest + expandable history)
+ * - other meetings / personal → one card per row
+ * Orphan "design meeting" junk is dropped.
  */
-function dedupePre10Meetings(rows: ViewMeeting[]): ViewMeeting[] {
+function buildMeetingCards(rows: ViewMeeting[]): MeetingCard[] {
   const withoutOrphans = rows.filter((meeting) => !isOrphanDesignMeetingLabel(meeting));
-  const bestByGroup = new Map<string, ViewMeeting>();
-  const dropKeys = new Set<string>();
+  const grouped = new Map<string, ViewMeeting[]>();
+  const singles: MeetingCard[] = [];
 
   for (const meeting of withoutOrphans) {
-    if (!isPre10Meeting(meeting) || meeting.leadId <= 0) continue;
-    // All DRR rows (live or cancelled) share one bucket — cancelled dups must not show as Pre 10%.
-    const groupKey = isDrrCrmMeeting(meeting)
-      ? `drr|${meeting.leadId}|${meeting.day}`
-      : meeting.status === 'completed'
-        ? `pre10_done|${meeting.leadId}`
-        : `pre10|${meeting.leadId}|${meeting.day}`;
-    const current = bestByGroup.get(groupKey);
-    if (!current) {
-      bestByGroup.set(groupKey, meeting);
+    if (meeting.personal || meeting.leadId <= 0 || !isPre10Meeting(meeting)) {
+      singles.push(toSingleMeetingCard(meeting));
       continue;
     }
-    const preferred = preferPre10Meeting(current, meeting);
-    const dropped = preferred.key === current.key ? meeting : current;
-    bestByGroup.set(groupKey, preferred);
-    dropKeys.add(dropped.key);
+    const attemptKind: 'pre10' | 'drr' = isDrrCrmMeeting(meeting) ? 'drr' : 'pre10';
+    const groupKey = `${attemptKind}|${meeting.leadId}`;
+    const list = grouped.get(groupKey);
+    if (list) list.push(meeting);
+    else grouped.set(groupKey, [meeting]);
   }
 
-  if (dropKeys.size === 0) return withoutOrphans;
-  return withoutOrphans.filter((meeting) => !dropKeys.has(meeting.key));
+  const cards: MeetingCard[] = [...singles];
+  for (const [groupKey, attempts] of grouped) {
+    const latest = attempts.reduce((best, row) => preferPre10Meeting(best, row));
+    const history = sortAttemptsNewestFirst(attempts.filter((row) => row.key !== latest.key));
+    cards.push({
+      key: groupKey,
+      attemptKind: groupKey.startsWith('drr|') ? 'drr' : 'pre10',
+      latest,
+      history,
+      attempts: [latest, ...history],
+    });
+  }
+  return cards;
+}
+
+function orderMeetingCards(cards: MeetingCard[], today: string): MeetingCard[] {
+  const upcoming = cards
+    .filter((card) => card.latest.day >= today)
+    .sort((a, b) => compareMeetings(a.latest, b.latest, 1));
+  const past = cards
+    .filter((card) => card.latest.day < today)
+    .sort((a, b) => compareMeetings(a.latest, b.latest, -1));
+  return [...upcoming, ...past];
+}
+
+function groupCardsByDay(cards: MeetingCard[]): { day: string; cards: MeetingCard[] }[] {
+  const groups: { day: string; cards: MeetingCard[] }[] = [];
+  for (const card of cards) {
+    const day = card.latest.day;
+    const last = groups[groups.length - 1];
+    if (!last || last.day !== day) groups.push({ day, cards: [card] });
+    else last.cards.push(card);
+  }
+  return groups;
+}
+
+type CardDaySlice = { day: string; cards: MeetingCard[]; continued: boolean };
+type MeetingCardPage = { kind: 'today' | 'rest'; slices: CardDaySlice[] };
+
+function chunkMeetingCards(cards: MeetingCard[], pageSize: number): MeetingCardPage[] {
+  const pages: MeetingCardPage[] = [];
+  for (let offset = 0; offset < cards.length; offset += pageSize) {
+    const slice = cards.slice(offset, offset + pageSize);
+    pages.push({
+      kind: 'rest',
+      slices: groupCardsByDay(slice).map((group, index) => ({
+        day: group.day,
+        cards: group.cards,
+        continued: index === 0 && offset > 0 && cards[offset - 1]?.latest.day === group.day,
+      })),
+    });
+  }
+  return pages;
+}
+
+function buildMeetingCardPages(cards: MeetingCard[], today: string, pageSize: number): MeetingCardPage[] {
+  const todayCards = cards.filter((card) => card.latest.day === today);
+  if (todayCards.length > 0 && todayCards.length < pageSize) {
+    return chunkMeetingCards(cards, pageSize);
+  }
+  const rest = cards.filter((card) => card.latest.day !== today);
+  const pages: MeetingCardPage[] = [];
+  if (todayCards.length > 0) {
+    pages.push({
+      kind: 'today',
+      slices: groupCardsByDay(todayCards).map((group) => ({
+        day: group.day,
+        cards: group.cards,
+        continued: false,
+      })),
+    });
+  }
+  pages.push(...chunkMeetingCards(rest, pageSize));
+  return pages;
+}
+
+function attemptHistoryLabel(meeting: ViewMeeting): string {
+  if (meeting.status === 'abandoned') return 'Meeting never happened';
+  if (meeting.status === 'cancelled') return 'Cancelled';
+  if (meeting.status === 'completed') {
+    return isDrrCrmMeeting(meeting) ? 'Meeting Successful (DRR)' : 'Meeting Successful';
+  }
+  if (meeting.status === 'in_progress') {
+    return isDrrCrmMeeting(meeting) ? 'In progress (DRR)' : 'In progress';
+  }
+  if (meeting.status === 'rescheduled') {
+    const count = Math.max(1, meeting.rescheduleCount || 1);
+    return isDrrCrmMeeting(meeting) ? `Meeting Rescheduled ${count} (DRR)` : `Meeting Rescheduled ${count}`;
+  }
+  return isDrrCrmMeeting(meeting) ? 'Scheduled (DRR)' : 'Meeting Scheduled';
 }
 
 function sameName(a: string, b: string): boolean {
@@ -807,55 +916,6 @@ function orderMeetings(rows: ViewMeeting[], today: string): ViewMeeting[] {
   const upcoming = rows.filter((meeting) => meeting.day >= today).sort((a, b) => compareMeetings(a, b, 1));
   const past = rows.filter((meeting) => meeting.day < today).sort((a, b) => compareMeetings(a, b, -1));
   return [...upcoming, ...past];
-}
-
-function groupDays(rows: ViewMeeting[]): { day: string; meetings: ViewMeeting[] }[] {
-  const groups: { day: string; meetings: ViewMeeting[] }[] = [];
-  for (const meeting of rows) {
-    const last = groups[groups.length - 1];
-    if (!last || last.day !== meeting.day) groups.push({ day: meeting.day, meetings: [meeting] });
-    else last.meetings.push(meeting);
-  }
-  return groups;
-}
-
-type DaySlice = { day: string; meetings: ViewMeeting[]; continued: boolean };
-type MeetingPage = { kind: 'today' | 'rest'; slices: DaySlice[] };
-
-function chunkMeetings(rows: ViewMeeting[], pageSize: number): MeetingPage[] {
-  const pages: MeetingPage[] = [];
-  for (let offset = 0; offset < rows.length; offset += pageSize) {
-    const slice = rows.slice(offset, offset + pageSize);
-    pages.push({
-      kind: 'rest',
-      slices: groupDays(slice).map((group, index) => ({
-        day: group.day,
-        meetings: group.meetings,
-        continued: index === 0 && offset > 0 && rows[offset - 1]?.day === group.day,
-      })),
-    });
-  }
-  return pages;
-}
-
-function buildMeetingPages(rows: ViewMeeting[], today: string, pageSize: number): MeetingPage[] {
-  const todayRows = rows.filter((meeting) => meeting.day === today);
-  // A short today list used to sit alone (2 or 4 rows). Fill that page to
-  // pageSize with the next days — tomorrow first — so the list always shows
-  // a full page when more meetings exist.
-  if (todayRows.length > 0 && todayRows.length < pageSize) {
-    return chunkMeetings(rows, pageSize);
-  }
-  const rest = rows.filter((meeting) => meeting.day !== today);
-  const pages: MeetingPage[] = [];
-  if (todayRows.length > 0) {
-    pages.push({
-      kind: 'today',
-      slices: groupDays(todayRows).map((group) => ({ day: group.day, meetings: group.meetings, continued: false })),
-    });
-  }
-  pages.push(...chunkMeetings(rest, pageSize));
-  return pages;
 }
 
 function pageWindow(current: number, total: number): (number | 'gap')[] {
@@ -1364,19 +1424,22 @@ export default function MeetingManagementView() {
   };
 
   const mapped = useMemo(
-    () =>
-      dedupePre10Meetings(
-        markOverlaps(meetings.map(toViewMeeting).filter((meeting): meeting is ViewMeeting => meeting != null)),
-      ),
+    () => markOverlaps(meetings.map(toViewMeeting).filter((meeting): meeting is ViewMeeting => meeting != null)),
     [meetings],
   );
+
+  const meetingCards = useMemo(() => buildMeetingCards(mapped), [mapped]);
 
   useEffect(() => {
     setSelected((current) => {
       if (!current) return current;
+      for (const card of meetingCards) {
+        const found = card.attempts.find((meeting) => meeting.key === current.key);
+        if (found) return found;
+      }
       return mapped.find((meeting) => meeting.key === current.key) ?? null;
     });
-  }, [mapped]);
+  }, [meetingCards, mapped]);
 
   useEffect(() => {
     setDesignerFeedbackDraft((selected?.raw.feedbackDesigner || '').trim());
@@ -1460,8 +1523,14 @@ export default function MeetingManagementView() {
     }
   };
 
-  const designers = useMemo(() => uniqueNames(mapped.map((meeting) => meeting.designer)), [mapped]);
-  const salesPeople = useMemo(() => uniqueNames(mapped.map((meeting) => meeting.sales)), [mapped]);
+  const designers = useMemo(
+    () => uniqueNames(meetingCards.map((card) => card.latest.designer)),
+    [meetingCards],
+  );
+  const salesPeople = useMemo(
+    () => uniqueNames(meetingCards.map((card) => card.latest.sales)),
+    [meetingCards],
+  );
   const designerOptions = useMemo(
     () => [{ value: '', label: 'All designers' }, ...designers.map((name) => ({ value: name, label: name }))],
     [designers],
@@ -1473,7 +1542,8 @@ export default function MeetingManagementView() {
   const branchOptions = useMemo(() => {
     const known = ['HBR', 'SJR', 'JPN'] as const;
     const extras = new Map<string, string>();
-    for (const meeting of mapped) {
+    for (const card of meetingCards) {
+      const meeting = card.latest;
       if (!meeting.branchKey || (known as readonly string[]).includes(meeting.branchKey)) continue;
       extras.set(meeting.branchKey, meeting.branchLabel || meeting.branchKey);
     }
@@ -1482,7 +1552,7 @@ export default function MeetingManagementView() {
       ...known.map((code) => ({ value: code, label: BRANCH_LOCATIONS[code].label })),
       ...Array.from(extras, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })),
     ];
-  }, [mapped]);
+  }, [meetingCards]);
   const statusChoices: { id: StatusKey; label: string }[] = [
     { id: 'scheduled', label: 'Scheduled' },
     { id: 'scheduled_drr', label: 'Scheduled (DRR)' },
@@ -1551,14 +1621,31 @@ export default function MeetingManagementView() {
     [datePreset, customFrom, customTo, today, viewMonth],
   );
 
-  const baseFiltered = useMemo(
-    () => mapped.filter((meeting) => matchesClientFilters(meeting, activeRange)),
-    [mapped, matchesClientFilters, activeRange],
+  const baseFilteredCards = useMemo(
+    () =>
+      meetingCards.filter((card) => {
+        if (card.latest.personal) return false;
+        // Identity filters use the latest (visible) attempt.
+        if (!matchesClientFilters(card.latest, null)) return false;
+        // Date range: keep card if latest OR any attempt falls in range (Never Happen history).
+        if (!activeRange) return true;
+        return card.attempts.some(
+          (meeting) => meeting.day >= activeRange.from && meeting.day <= activeRange.to,
+        );
+      }),
+    [meetingCards, matchesClientFilters, activeRange],
   );
 
   const personalBase = useMemo(
-    () => orderMeetings(mapped.filter((meeting) => matchesPersonalFilters(meeting, activeRange)), today),
-    [mapped, matchesPersonalFilters, activeRange, today],
+    () =>
+      orderMeetings(
+        meetingCards
+          .filter((card) => card.latest.personal)
+          .map((card) => card.latest)
+          .filter((meeting) => matchesPersonalFilters(meeting, activeRange)),
+        today,
+      ),
+    [meetingCards, matchesPersonalFilters, activeRange, today],
   );
 
   const focusMonth = datePreset === 'month'
@@ -1583,12 +1670,19 @@ export default function MeetingManagementView() {
     });
   }, [statusFilters]);
 
-  const filtered = useMemo(() => {
-    let rows = baseFiltered.filter(matchesStatus);
-    if (quoteOnly) rows = rows.filter((meeting) => meeting.quoteSent);
-    if (quoteDelayedOnly) rows = rows.filter((meeting) => isQuoteDelayed(meeting, nowMs));
-    return orderMeetings(rows, today);
-  }, [baseFiltered, matchesStatus, quoteOnly, quoteDelayedOnly, nowMs, today]);
+  const filteredCards = useMemo(() => {
+    let cards = baseFilteredCards.filter((card) => {
+      // Status filter matches any attempt so Never Happen history still surfaces the card.
+      if (statusFilters.length === 0) return true;
+      return card.attempts.some((meeting) => matchesStatus(meeting));
+    });
+    if (quoteOnly) cards = cards.filter((card) => card.latest.quoteSent);
+    if (quoteDelayedOnly) cards = cards.filter((card) => isQuoteDelayed(card.latest, nowMs));
+    return orderMeetingCards(cards, today);
+  }, [baseFilteredCards, matchesStatus, statusFilters.length, quoteOnly, quoteDelayedOnly, nowMs, today]);
+
+  /** Flat latest rows for calendar / live chips (one pin per lead+kind). */
+  const filtered = useMemo(() => filteredCards.map((card) => card.latest), [filteredCards]);
 
   const calendarMeetings = filtered;
 
@@ -1604,7 +1698,8 @@ export default function MeetingManagementView() {
     let cancelled = 0;
     let quotes = 0;
     let quoteDelayed = 0;
-    for (const meeting of baseFiltered) {
+    for (const card of baseFilteredCards) {
+      const meeting = card.latest;
       if (meeting.status === 'scheduled' || meeting.status === 'rescheduled') {
         scheduled += 1;
         if (meeting.day === today) scheduledToday += 1;
@@ -1613,9 +1708,9 @@ export default function MeetingManagementView() {
       if (meeting.quoteSent) quotes += 1;
       if (isQuoteDelayed(meeting, nowMs)) quoteDelayed += 1;
     }
-    const pct = baseFiltered.length === 0 ? 0 : Math.round((cancelled / baseFiltered.length) * 100);
+    const pct = baseFilteredCards.length === 0 ? 0 : Math.round((cancelled / baseFilteredCards.length) * 100);
     return { scheduled, scheduledToday, successful, cancelled, pct, quotes, quoteDelayed };
-  }, [baseFiltered, today, nowMs]);
+  }, [baseFilteredCards, today, nowMs]);
 
   const inProgress = useMemo(
     () => filtered.filter((meeting) => meeting.status === 'in_progress').sort((a, b) => compareMeetings(a, b, 1)),
@@ -1837,19 +1932,19 @@ export default function MeetingManagementView() {
     return () => window.clearTimeout(id);
   }, [panelPhase]);
 
-  const pages = useMemo(() => buildMeetingPages(filtered, today, PAGE_SIZE), [filtered, today]);
+  const pages = useMemo(() => buildMeetingCardPages(filteredCards, today, PAGE_SIZE), [filteredCards, today]);
   const pageCount = pages.length;
   const safePage = pageCount === 0 ? 0 : Math.min(page, pageCount - 1);
   const currentPage = pages[safePage];
   const pageGroups = currentPage?.slices ?? [];
-  const listTotal = filtered.length;
+  const listTotal = filteredCards.length;
   const shownBefore = pages.slice(0, safePage).reduce((total, entry) => (
-    total + entry.slices.reduce((count, slice) => count + slice.meetings.length, 0)
+    total + entry.slices.reduce((count, slice) => count + slice.cards.length, 0)
   ), 0);
   const pageIsTodayOnly = !!currentPage
     && currentPage.slices.length > 0
     && currentPage.slices.every((slice) => slice.day === today);
-  const shownOnPage = pageGroups.reduce((count, slice) => count + slice.meetings.length, 0);
+  const shownOnPage = pageGroups.reduce((count, slice) => count + slice.cards.length, 0);
   const goToPage = (next: number) => {
     setPage(next);
     if (listRef.current) listRef.current.scrollTop = 0;
@@ -2457,14 +2552,14 @@ export default function MeetingManagementView() {
               title={
                 loading
                   ? 'Loading meetings'
-                  : `${filtered.length.toLocaleString('en-IN')} shown of ${mapped.length.toLocaleString('en-IN')} loaded`
+                  : `${filteredCards.length.toLocaleString('en-IN')} cards of ${meetingCards.length.toLocaleString('en-IN')} loaded`
               }
             >
               {loading
                 ? '…'
-                : filtered.length === mapped.length
-                  ? filtered.length.toLocaleString('en-IN')
-                  : `${filtered.length.toLocaleString('en-IN')} / ${mapped.length.toLocaleString('en-IN')}`}
+                : filteredCards.length === meetingCards.length
+                  ? filteredCards.length.toLocaleString('en-IN')
+                  : `${filteredCards.length.toLocaleString('en-IN')} / ${meetingCards.length.toLocaleString('en-IN')}`}
             </span>
             {filtersActive ? (
               <button type="button" className={styles.textBtn} onClick={clearAll}>Clear all</button>
@@ -2473,12 +2568,12 @@ export default function MeetingManagementView() {
         </div>
 
         {view === 'list' ? (
-          loading && mapped.length === 0 ? (
+          loading && meetingCards.length === 0 ? (
             <div className={styles.empty}><p>Loading meetings…</p></div>
-          ) : filtered.length === 0 ? (
+          ) : filteredCards.length === 0 ? (
             <div className={styles.empty}>
               <p>
-                {mapped.length === 0
+                {meetingCards.length === 0
                   ? 'No meetings yet.'
                   : query.trim() || typeFilter !== 'all' || designerFilter || salesFilter || branchFilter || statusFilters.length > 0 || quoteOnly || quoteDelayedOnly || datePreset !== 'month'
                     ? 'No meetings match these filters.'
@@ -2507,7 +2602,14 @@ export default function MeetingManagementView() {
             </thead>
             <tbody>
                     {pageGroups.map((group) => (
-                      <GroupRows key={`${group.day}-${group.continued ? 'more' : 'start'}`} day={group.day} today={today} meetings={group.meetings} continued={group.continued} onOpen={openMeeting} />
+                      <GroupRows
+                        key={`${group.day}-${group.continued ? 'more' : 'start'}`}
+                        day={group.day}
+                        today={today}
+                        cards={group.cards}
+                        continued={group.continued}
+                        onOpen={openMeeting}
+                      />
                     ))}
             </tbody>
           </table>
@@ -2609,7 +2711,9 @@ export default function MeetingManagementView() {
                     <ModeTag mode={selected.mode} />
                   )}
                   <span className={styles.venue}>{selected.venue}</span>
-                  <span className={styles.kind}>{selected.kind}</span>
+                  <span className={styles.kind}>
+                    {!selected.personal && isDrrCrmMeeting(selected) ? 'DRR' : selected.kind}
+                  </span>
                   <StatusPill status={selected.status} meeting={selected} />
         </div>
               </div>
@@ -2728,6 +2832,28 @@ export default function MeetingManagementView() {
                   <span className={styles.metaLabel}>{selected.personal ? 'Approval' : 'Lead ID'}</span>
                   <span className={styles.metaValue}>{selected.personal ? approvalLabel(selected.personalApproval) : selected.leadId}</span>
                 </div>
+                {!selected.personal ? (
+                  <div className={styles.metaItem}>
+                    <span className={styles.metaLabel}>Hub appointment</span>
+                    <span className={styles.metaValue}>
+                      {selected.raw.crmAppointmentId != null && Number(selected.raw.crmAppointmentId) > 0
+                        ? String(selected.raw.crmAppointmentId)
+                        : 'Not linked'}
+                    </span>
+                  </div>
+                ) : null}
+                {!selected.personal ? (
+                  <div className={styles.metaItem}>
+                    <span className={styles.metaLabel}>Kind</span>
+                    <span className={styles.metaValue}>
+                      {isDrrCrmMeeting(selected)
+                        ? 'DRR'
+                        : selected.typeKey === 'pre_10' || selected.raw.source === 'crm'
+                          ? 'Pre 10%'
+                          : selected.kind}
+                    </span>
+                  </div>
+                ) : null}
                 {!selected.personal && (selected.raw.reason || selected.raw.cancelReason) ? (
                   <div className={`${styles.metaItem} ${styles.metaItemWide}`}>
                     <span className={styles.metaLabel}>Reason</span>
@@ -3295,16 +3421,24 @@ export default function MeetingManagementView() {
 function GroupRows({
   day,
   today,
-  meetings,
+  cards,
   continued = false,
   onOpen,
 }: {
   day: string;
   today: string;
-  meetings: ViewMeeting[];
+  cards: MeetingCard[];
   continued?: boolean;
   onOpen: (meeting: ViewMeeting) => void;
 }) {
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+
+  const toggleHistory = (cardKey: string, event: ReactMouseEvent | ReactKeyboardEvent) => {
+    event.stopPropagation();
+    event.preventDefault();
+    setExpandedKeys((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }));
+  };
+
   return (
     <>
       <tr className={styles.dayRow}>
@@ -3313,78 +3447,163 @@ function GroupRows({
           {continued ? <span className={styles.continued}>continued</span> : null}
         </th>
       </tr>
-      {meetings.map((meeting) => (
-        <tr
-          key={meeting.key}
-          className={styles.row}
-          data-mode={meeting.personal ? undefined : meeting.mode}
-          data-personal={meeting.personal ? meeting.personalKind || 'block' : undefined}
-          data-overlap={meeting.overlapsClient || meeting.insideLeave ? 'true' : undefined}
-          tabIndex={0}
-          aria-label={meeting.personal ? `Open personal time for ${meeting.designer}` : `Open meeting for ${meeting.customer}`}
-          onClick={() => onOpen(meeting)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              onOpen(meeting);
-            }
-          }}
-        >
-          <td className={styles.customerCell}>
-            <div className={styles.person}>
-              <Avatar name={meeting.customer} />
-              <div className={styles.personText}>
-                <span className={styles.name} title={meeting.customer}>{meeting.customer}</span>
+      {cards.map((card) => {
+        const meeting = card.latest;
+        const historyCount = card.history.length;
+        const expanded = Boolean(expandedKeys[card.key]);
+        const kindLabel =
+          card.attemptKind === 'drr'
+            ? 'DRR'
+            : card.attemptKind === 'pre10'
+              ? 'Pre 10%'
+              : meeting.kind;
+        return (
+          <Fragment key={card.key}>
+            <tr
+              className={styles.row}
+              data-mode={meeting.personal ? undefined : meeting.mode}
+              data-personal={meeting.personal ? meeting.personalKind || 'block' : undefined}
+              data-overlap={meeting.overlapsClient || meeting.insideLeave ? 'true' : undefined}
+              data-grouped={card.attemptKind !== 'single' ? 'true' : undefined}
+              tabIndex={0}
+              aria-label={
+                meeting.personal
+                  ? `Open personal time for ${meeting.designer}`
+                  : `Open ${kindLabel} meeting for ${meeting.customer}`
+              }
+              onClick={() => onOpen(meeting)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onOpen(meeting);
+                }
+              }}
+            >
+              <td className={styles.customerCell}>
+                <div className={styles.person}>
+                  <Avatar name={meeting.customer} />
+                  <div className={styles.personText}>
+                    <span className={styles.name} title={meeting.customer}>{meeting.customer}</span>
+                    {meeting.personal ? (
+                      <span className={styles.personalMark} data-kind={meeting.personalKind || 'block'}>
+                        {meeting.personalKind === 'full_day' ? 'Full-day leave' : 'Personal'}
+                        {meeting.overlapsClient ? ' · overlaps a client meeting' : ''}
+                        {meeting.insideLeave ? ' · inside full-day leave' : ''}
+                      </span>
+                    ) : historyCount > 0 ? (
+                      <button
+                        type="button"
+                        className={styles.historyToggle}
+                        aria-expanded={expanded}
+                        onClick={(event) => toggleHistory(card.key, event)}
+                      >
+                        {expanded ? 'Hide history' : `History (${historyCount})`}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </td>
+              <td className={styles.nameCell}>
+                <span className={styles.cellText} title={personLabel(meeting.designer)}>{personLabel(meeting.designer)}</span>
+              </td>
+              <td className={styles.nameCell}>
+                <span className={styles.cellText} title={personLabel(meeting.sales)}>{personLabel(meeting.sales)}</span>
+              </td>
+              <td className={styles.meetCell}>
+                <div className={styles.meetBox}>
+                  <div className={styles.meetTags}>
+                    {meeting.personal ? (
+                      <span className={styles.modeTag} data-personal={meeting.personalKind || 'block'}>
+                        {meeting.personalKind === 'full_day' ? 'Leave' : 'Personal'}
+                      </span>
+                    ) : (
+                      <ModeTag mode={meeting.mode} />
+                    )}
+                    <span className={styles.kind} data-kind={card.attemptKind}>
+                      {kindLabel}
+                    </span>
+                  </div>
+                  <span className={styles.venue}>{meeting.venue}</span>
+                </div>
+              </td>
+              <td className={styles.whenCell}>
+                <div className={styles.whenTime}>{formatClock(meeting.minutes)}</div>
+                <div className={styles.whenDay}>{dayHeading(meeting.day, today)}</div>
+              </td>
+              <td className={styles.statusCell}><StatusPill status={meeting.status} meeting={meeting} /></td>
+              <td className={styles.quoteCell}>
                 {meeting.personal ? (
-                  <span className={styles.personalMark} data-kind={meeting.personalKind || 'block'}>
-                    {meeting.personalKind === 'full_day' ? 'Full-day leave' : 'Personal'}
-                    {meeting.overlapsClient ? ' · overlaps a client meeting' : ''}
-                    {meeting.insideLeave ? ' · inside full-day leave' : ''}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          </td>
-          <td className={styles.nameCell}>
-            <span className={styles.cellText} title={personLabel(meeting.designer)}>{personLabel(meeting.designer)}</span>
-          </td>
-          <td className={styles.nameCell}>
-            <span className={styles.cellText} title={personLabel(meeting.sales)}>{personLabel(meeting.sales)}</span>
-          </td>
-          <td className={styles.meetCell}>
-            <div className={styles.meetBox}>
-              <div className={styles.meetTags}>
-                {meeting.personal ? (
-                  <span className={styles.modeTag} data-personal={meeting.personalKind || 'block'}>
-                    {meeting.personalKind === 'full_day' ? 'Leave' : 'Personal'}
-                  </span>
+                  <span className={styles.moneyNone}>Personal</span>
+                ) : meeting.quote != null ? (
+                  <span className={styles.money}>{formatInr(meeting.quote)}</span>
+                ) : meeting.quotePending ? (
+                  <span className={styles.money}>Quoted</span>
                 ) : (
-                  <ModeTag mode={meeting.mode} />
+                  <span className={styles.moneyNone}>No quote</span>
                 )}
-                <span className={styles.kind}>{meeting.kind}</span>
-              </div>
-              <span className={styles.venue}>{meeting.venue}</span>
-            </div>
-          </td>
-          <td className={styles.whenCell}>
-            <div className={styles.whenTime}>{formatClock(meeting.minutes)}</div>
-            <div className={styles.whenDay}>{dayHeading(meeting.day, today)}</div>
-          </td>
-          <td className={styles.statusCell}><StatusPill status={meeting.status} meeting={meeting} /></td>
-          <td className={styles.quoteCell}>
-            {meeting.personal ? (
-              <span className={styles.moneyNone}>Personal</span>
-            ) : meeting.quote != null ? (
-              <span className={styles.money}>{formatInr(meeting.quote)}</span>
-            ) : meeting.quotePending ? (
-              <span className={styles.money}>Quoted</span>
-            ) : (
-              <span className={styles.moneyNone}>No quote</span>
-            )}
-          </td>
-          <td className={styles.chevronCell}><ChevronIcon /></td>
-        </tr>
-      ))}
+              </td>
+              <td className={styles.chevronCell}><ChevronIcon /></td>
+            </tr>
+            {expanded
+              ? card.history.map((past) => (
+                  <tr
+                    key={`${card.key}|hist|${past.key}`}
+                    className={styles.row}
+                    data-history="true"
+                    data-mode={past.mode}
+                    tabIndex={0}
+                    aria-label={`Open history attempt for ${past.customer}`}
+                    onClick={() => onOpen(past)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onOpen(past);
+                      }
+                    }}
+                  >
+                    <td className={styles.customerCell}>
+                      <div className={styles.historyIndent}>
+                        <span className={styles.historyMark}>History</span>
+                        <span className={styles.historyDetail}>
+                          {prettyDay(past.day)} · {formatClock(past.minutes)}
+                          {past.raw.crmAppointmentId != null && Number(past.raw.crmAppointmentId) > 0
+                            ? ` · Hub ${past.raw.crmAppointmentId}`
+                            : ''}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={styles.nameCell}>
+                      <span className={styles.cellText} title={personLabel(past.designer)}>{personLabel(past.designer)}</span>
+                    </td>
+                    <td className={styles.nameCell}>
+                      <span className={styles.cellText} title={personLabel(past.sales)}>{personLabel(past.sales)}</span>
+                    </td>
+                    <td className={styles.meetCell}>
+                      <div className={styles.meetBox}>
+                        <div className={styles.meetTags}>
+                          <ModeTag mode={past.mode} />
+                          <span className={styles.kind} data-kind={card.attemptKind}>
+                            {card.attemptKind === 'drr' ? 'DRR' : 'Pre 10%'}
+                          </span>
+                        </div>
+                        <span className={styles.venue}>{attemptHistoryLabel(past)}</span>
+                      </div>
+                    </td>
+                    <td className={styles.whenCell}>
+                      <div className={styles.whenTime}>{formatClock(past.minutes)}</div>
+                      <div className={styles.whenDay}>{dayHeading(past.day, today)}</div>
+                    </td>
+                    <td className={styles.statusCell}><StatusPill status={past.status} meeting={past} /></td>
+                    <td className={styles.quoteCell}>
+                      <span className={styles.moneyNone}>—</span>
+                    </td>
+                    <td className={styles.chevronCell}><ChevronIcon /></td>
+                  </tr>
+                ))
+              : null}
+          </Fragment>
+        );
+      })}
     </>
   );
 }
