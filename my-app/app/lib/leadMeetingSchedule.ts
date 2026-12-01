@@ -85,14 +85,18 @@ export function historyHasMeetingScheduledToday(
   return collectMeetingIsoDaysFromHistory(events).some((d) => d === today);
 }
 
+/** Latest calendar day among design schedule + CRM appointment (CRM reschedule must win over stale wiz date). */
 export function getLeadScheduledMeetingIsoDay(lead: LeadshipTypes | null | undefined): string | null {
   if (!lead) return null;
-  const fromDesign =
-    parseMeetingDateToIsoDay(lead.scheduledMeetingDate) ||
+  const candidates = [
+    parseMeetingDateToIsoDay(lead.scheduledMeetingDate),
     parseMeetingDateToIsoDay(
       (lead as { designScheduledMeeting?: { date?: string } }).designScheduledMeeting?.date,
-    );
-  return fromDesign || parseMeetingDateToIsoDay(lead.appointmentDate);
+    ),
+    parseMeetingDateToIsoDay(lead.appointmentDate),
+  ].filter((d): d is string => Boolean(d));
+  if (!candidates.length) return null;
+  return candidates.reduce((best, d) => (d > best ? d : best));
 }
 
 /**
@@ -104,6 +108,7 @@ export function isLeadMeetingScheduledToday(
   historyEvents?: HistoryEventLike[] | null,
 ): boolean {
   if (historyHasMeetingScheduledToday(historyEvents)) return true;
+  if (isMeetingOnToday(parseMeetingDateToIsoDay(lead?.appointmentDate))) return true;
   return isMeetingOnToday(getLeadScheduledMeetingIsoDay(lead));
 }
 
@@ -193,7 +198,17 @@ export function canShowStartMeetingButton(
   const completedDay =
     completed.meetingDate || parseMeetingDateToIsoDay(completed.at);
 
-  // Unlock only when a newer schedule points at a DIFFERENT calendar day.
+  // CRM rescheduled to a newer calendar day after a previous wizard completion
+  // (e.g. wiz done 29 Nov, CRM moved to 30 Nov 5 PM) → Start must come back.
+  if (
+    completedDay &&
+    ((appointmentDay && appointmentDay > completedDay) ||
+      (scheduleDay && scheduleDay > completedDay))
+  ) {
+    return true;
+  }
+
+  // Unlock when schedule metadata is newer and points at a different calendar day.
   // Same-day payload touches (designScheduledMeetingUpdatedAt) must not revive Start.
   const scheduleUpdatedAt = getScheduleUpdatedAt(lead);
   if (
