@@ -242,6 +242,7 @@ export default function FinalQuoteSum({
         return;
       }
 
+      let crmNote = "";
       try {
         const persistRes = await fetch(`${API}/api/leads/${lead.id}/meeting-wiz-completed`, {
           method: "PATCH",
@@ -252,31 +253,47 @@ export default function FinalQuoteSum({
           body: JSON.stringify({ completedAt: endedAt, meetingDate }),
         });
         if (persistRes.ok) {
-          const persistBody = await persistRes.json().catch(() => ({}));
+          const persistBody = (await persistRes.json().catch(() => ({}))) as {
+            meetingWizLastCompleted?: LeadshipTypes["meetingWizLastCompleted"];
+            crmAppointmentOutcomeSynced?: boolean;
+            crmSyncError?: string | null;
+            message?: string;
+          };
           onLeadUpdated?.({
             ...lead,
-            meetingWizLastCompleted:
-              (persistBody as { meetingWizLastCompleted?: LeadshipTypes["meetingWizLastCompleted"] })
-                .meetingWizLastCompleted ?? {
-                at: endedAt,
-                meetingDate,
-              },
+            meetingWizLastCompleted: persistBody.meetingWizLastCompleted ?? {
+              at: endedAt,
+              meetingDate,
+            },
           });
+          if (persistBody.crmAppointmentOutcomeSynced === false || persistBody.crmSyncError) {
+            crmNote =
+              persistBody.message ||
+              `Saved in Design, but CRM was not updated to Meeting Successful${
+                persistBody.crmSyncError ? `: ${persistBody.crmSyncError}` : "."
+              }`;
+          }
         } else {
           onLeadUpdated?.({
             ...lead,
             meetingWizLastCompleted: { at: endedAt, meetingDate },
           });
+          crmNote = "Saved in Design, but the CRM update did not finish. Try End Meeting again from Meeting Management.";
         }
       } catch {
         onLeadUpdated?.({
           ...lead,
           meetingWizLastCompleted: { at: endedAt, meetingDate },
         });
+        crmNote =
+          "Saved in Design, but the CRM update did not finish. Try End Meeting again from Meeting Management.";
       }
 
       setDone(true);
-      setMessage("Meeting marked complete. This session counts toward your fortnight meeting total.");
+      setMessage(
+        crmNote ||
+          "Meeting marked complete and CRM was updated to Meeting Successful. This session counts toward your fortnight meeting total.",
+      );
       onMeetingCompleted?.();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Failed to record meeting completion.");
