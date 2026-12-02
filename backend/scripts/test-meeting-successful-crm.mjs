@@ -102,7 +102,7 @@ async function main() {
   const wired =
     serverSrc.includes("crmSyncAuthHeaders") &&
     serverSrc.includes("notifyCrmMeetingSuccessfulForDesignLead") &&
-    serverSrc.includes("/api/design/meeting-successful");
+    serverSrc.includes("/v1/design-module/meeting-completed");
   console.log("[1] Code uses API-key path (no ERP login):", wired);
 
   const { headers, hasKey, hasBearer } = authHeaders();
