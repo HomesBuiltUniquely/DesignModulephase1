@@ -2097,7 +2097,7 @@ export default function MeetingManagementView() {
         credentials: 'include',
       });
       const data = await res.json().catch(() => ({}));
-      const endedLocally = data?.meeting != null || data?.crmMilestoneUpdated === true || res.ok;
+      const endedLocally = data?.meeting != null || res.status === 200 || res.status === 502;
       if (endedLocally) {
         await loadMeetings({ bustCache: true });
         setSelected((prev) =>
@@ -2109,12 +2109,16 @@ export default function MeetingManagementView() {
                   ...prev.raw,
                   progress: 'completed',
                   progressLabel: 'Meeting Successful',
+                  crmAppointmentId:
+                    data?.crmAppointmentId != null
+                      ? Number(data.crmAppointmentId)
+                      : prev.raw.crmAppointmentId,
                 },
               }
             : prev,
         );
       }
-      if (!res.ok) {
+      if (!res.ok && data?.meeting == null) {
         throw new Error(
           data?.message ||
             (data?.crmMilestoneUpdated === false
@@ -2122,10 +2126,12 @@ export default function MeetingManagementView() {
               : 'Could not end this meeting.'),
         );
       }
-      // Appointment outcome may sync while CRM lead Meeting Successful is allowlist-skipped — not a hard fail.
-      if (data?.crmMilestoneUpdated === false && data?.crmAppointmentOutcomeSynced !== true) {
+      // CRM Meeting Management Progress requires appointment meeting-outcome.
+      if (data?.crmAppointmentOutcomeSynced !== true) {
         setPre10ActionError(
-          data?.message || 'Meeting ended here, but CRM milestone was not updated to Meeting Successful.',
+          data?.message ||
+            data?.crmSyncError ||
+            'Meeting ended here, but CRM Progress was not updated (meeting-outcome). Check Hub appointment id.',
         );
       } else {
         setPre10ActionError(null);

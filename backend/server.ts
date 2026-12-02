@@ -6374,9 +6374,11 @@ async function pushCrmAppointmentMeetingOutcome(
   if (!Number.isFinite(crmAppointmentId) || crmAppointmentId < 1) {
     return { ok: false, error: "Invalid crmAppointmentId" };
   }
-  const headers = crmSyncAuthHeaders();
-  headers["X-Activity-Performed-By"] = "Design Module Auto";
-  headers["Content-Type"] = "application/json";
+  // API-key first (no JWT). Expired HUB_PROOF_BEARER_TOKEN previously caused 401 and blocked CRM Progress.
+  const headerVariants: Record<string, string>[] = [
+    crmSyncAuthHeaders(),
+    crmSyncAuthHeaders({ includeProofBearer: true }),
+  ];
   const outcomeBody = JSON.stringify({ meetingProgress });
   const bases = Array.from(
     new Set(
@@ -6395,43 +6397,52 @@ async function pushCrmAppointmentMeetingOutcome(
   let lastError: string | undefined;
   let lastStatus: number | undefined;
 
-  for (const base of bases) {
-    for (const pathName of paths) {
-      try {
-        const crmRes = await fetch(`${base}${pathName}`, {
-          method: "PUT",
-          headers,
-          body: outcomeBody,
-        });
-        const text = await crmRes.text().catch(() => "");
-        if (crmRes.ok) {
-          return {
-            ok: true,
-            base: `${base}${pathName}`,
-            applyCrmMeetingSuccessfulMilestone: parseApplyCrmMeetingSuccessfulMilestone(text),
-          };
-        }
-        lastStatus = crmRes.status;
-        lastError = `${crmRes.status} ${text.slice(0, 180)}`;
-        // Same outcome again is OK on CRM; flip Successful ↔ Never Happened is 409.
-        if (crmRes.status === 409) {
-          return {
-            ok: false,
-            error: lastError,
-            status: 409,
-            base: `${base}${pathName}`,
-            applyCrmMeetingSuccessfulMilestone: parseApplyCrmMeetingSuccessfulMilestone(text),
-          };
-        }
-        if (crmRes.status !== 404) {
-          console.warn("[crm-meeting-outcome] PUT failed", {
-            url: `${base}${pathName}`,
-            status: crmRes.status,
-            body: text.slice(0, 180),
+  for (const headers of headerVariants) {
+    for (const base of bases) {
+      for (const pathName of paths) {
+        try {
+          const crmRes = await fetch(`${base}${pathName}`, {
+            method: "PUT",
+            headers,
+            body: outcomeBody,
           });
+          const text = await crmRes.text().catch(() => "");
+          if (crmRes.ok) {
+            console.info("[crm-meeting-outcome] PUT OK", {
+              url: `${base}${pathName}`,
+              meetingProgress,
+              crmAppointmentId,
+              auth: headers.Authorization ? "api-key+bearer" : "api-key",
+            });
+            return {
+              ok: true,
+              base: `${base}${pathName}`,
+              applyCrmMeetingSuccessfulMilestone: parseApplyCrmMeetingSuccessfulMilestone(text),
+            };
+          }
+          lastStatus = crmRes.status;
+          lastError = `${crmRes.status} ${text.slice(0, 180)}`;
+          // Same outcome again is OK on CRM; flip Successful ↔ Never Happened is 409.
+          if (crmRes.status === 409) {
+            return {
+              ok: false,
+              error: lastError,
+              status: 409,
+              base: `${base}${pathName}`,
+              applyCrmMeetingSuccessfulMilestone: parseApplyCrmMeetingSuccessfulMilestone(text),
+            };
+          }
+          if (crmRes.status !== 404) {
+            console.warn("[crm-meeting-outcome] PUT failed", {
+              url: `${base}${pathName}`,
+              status: crmRes.status,
+              body: text.slice(0, 180),
+              auth: headers.Authorization ? "api-key+bearer" : "api-key",
+            });
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err);
         }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
       }
     }
   }
@@ -6498,6 +6509,7 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
   meetingDate?: string | null;
   meetingTime?: string | null;
   designerName?: string | null;
+  crmLeadType?: string | null;
 }): Promise<number | null> {
   let crmAppointmentId =
     meeting.crmAppointmentId != null && Number(meeting.crmAppointmentId) > 0
@@ -6506,6 +6518,10 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
 
   let payload: Record<string, unknown> = {};
   let crmLeadId: number | null = null;
+  let crmLeadType =
+    meeting.crmLeadType != null && String(meeting.crmLeadType).trim()
+      ? String(meeting.crmLeadType).trim()
+      : null;
   let designerName = String(meeting.designerName || "").trim();
   let meetingDate = meeting.meetingDate || null;
   let meetingTime = meeting.meetingTime || null;
@@ -6530,6 +6546,22 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
           (payload.rawPayload as Record<string, unknown> | undefined)?.leadId,
       );
       if (Number.isFinite(n) && n > 0) crmLeadId = n;
+      if (!crmLeadType) {
+        const raw =
+          payload.rawPayload && typeof payload.rawPayload === "object"
+            ? (payload.rawPayload as Record<string, unknown>)
+            : {};
+        const typeCandidate =
+          payload.crmLeadType ??
+          payload.leadType ??
+          payload.crm_lead_type ??
+          raw.crmLeadType ??
+          raw.leadType ??
+          null;
+        if (typeCandidate != null && String(typeCandidate).trim()) {
+          crmLeadType = String(typeCandidate).trim();
+        }
+      }
     } catch {
       payload = {};
     }
@@ -6597,11 +6629,99 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
     }
   }
 
-  // Hub external-upsert often omits appointmentId — resolve from ERP designer calendar.
+  // Prefer Hub lead appointments via API key (works even when ERP login/JWT is broken).
+  if (crmAppointmentId == null && crmLeadId != null && meetingDate) {
+    try {
+      const headers = crmSyncAuthHeaders();
+      const bases = Array.from(
+        new Set(
+          [
+            "https://hows.hubinterior.com",
+            String(ERP_BASE_URL || "").replace(/\/$/, ""),
+            String(resolvedErpBaseUrl || "").replace(/\/$/, ""),
+          ].filter(Boolean),
+        ),
+      );
+      for (const base of bases) {
+        const qs = new URLSearchParams({ leadId: String(crmLeadId) });
+        if (crmLeadType) qs.set("leadType", crmLeadType);
+        const url = `${base}/v1/Appointment?${qs.toString()}`;
+        const res = await fetch(url, { method: "GET", headers });
+        if (!res.ok) continue;
+        const text = await res.text().catch(() => "");
+        let list: unknown = [];
+        try {
+          list = text ? JSON.parse(text) : [];
+        } catch {
+          list = [];
+        }
+        const rows = Array.isArray(list)
+          ? list
+          : list && typeof list === "object" && Array.isArray((list as { data?: unknown[] }).data)
+            ? ((list as { data: unknown[] }).data)
+            : [];
+        // Hub may ignore ?leadId= and return the full calendar — always filter by row.leadId.
+        const forLead = rows.filter((raw) => {
+          if (!raw || typeof raw !== "object") return false;
+          if (isCancelledErpAppointment(raw)) return false;
+          const o = raw as Record<string, unknown>;
+          const erpLead = Number(o.leadId ?? o.lead_id ?? o.crmLeadId ?? o.crm_lead_id);
+          return Number.isFinite(erpLead) && erpLead > 0 && erpLead === crmLeadId;
+        });
+        const onDay = forLead.filter((raw) => {
+          const o = raw as Record<string, unknown>;
+          const start = String(o.startTime ?? o.start ?? "");
+          return (
+            start.includes(meetingDate) ||
+            start.startsWith(meetingDate) ||
+            (start.includes("T") && start.slice(0, 10) === meetingDate)
+          );
+        });
+        const preferred =
+          onDay.find((raw) =>
+            erpStartTimeMatchesMeeting(
+              (raw as Record<string, unknown>).startTime ?? (raw as Record<string, unknown>).start,
+              meetingDate,
+              meetingTime,
+            ),
+          ) ||
+          onDay[onDay.length - 1] ||
+          onDay[0] ||
+          forLead[forLead.length - 1];
+        if (preferred && typeof preferred === "object") {
+          const id = Number(
+            (preferred as Record<string, unknown>).id ??
+              (preferred as Record<string, unknown>).appointmentId,
+          );
+          if (Number.isFinite(id) && id > 0) {
+            crmAppointmentId = id;
+            console.info("[resolveCrmAppointmentId] matched Hub lead appointments", {
+              meetingId: meeting.id,
+              leadId: meeting.leadId,
+              crmLeadId,
+              meetingDate,
+              meetingTime,
+              crmAppointmentId,
+              base,
+            });
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[resolveCrmAppointmentId] Hub lead appointments lookup failed", {
+        meetingId: meeting.id,
+        crmLeadId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // Fallback: ERP designer calendar (needs working ERP login).
   if (crmAppointmentId == null && designerName && meetingDate) {
     try {
       const list = await fetchDesignerErpAppointments(designerName);
-      const matches = list.filter((raw) => {
+      const candidates = list.filter((raw) => {
         if (!raw || typeof raw !== "object") return false;
         const o = raw as Record<string, unknown>;
         if (isCancelledErpAppointment(raw)) return false;
@@ -6609,15 +6729,35 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
         if (crmLeadId != null && Number.isFinite(erpLead) && erpLead > 0 && erpLead !== crmLeadId) {
           return false;
         }
-        return erpStartTimeMatchesMeeting(o.startTime ?? o.start, meetingDate, meetingTime);
+        const start = o.startTime ?? o.start;
+        const startStr = String(start || "");
+        const onDay =
+          startStr.includes(meetingDate) ||
+          startStr.startsWith(meetingDate) ||
+          (startStr.includes("T") && startStr.slice(0, 10) === meetingDate);
+        return onDay;
       });
-      // Prefer exact lead match when several slots share the day.
+      // Prefer exact lead + slot, then lead + day, then day+slot.
       const preferred =
-        matches.find((raw) => {
+        candidates.find((raw) => {
+          const o = raw as Record<string, unknown>;
+          const erpLead = Number(o.leadId ?? o.lead_id ?? o.crmLeadId ?? o.crm_lead_id);
+          return (
+            crmLeadId != null &&
+            erpLead === crmLeadId &&
+            erpStartTimeMatchesMeeting(o.startTime ?? o.start, meetingDate, meetingTime)
+          );
+        }) ||
+        candidates.find((raw) => {
           const o = raw as Record<string, unknown>;
           const erpLead = Number(o.leadId ?? o.lead_id ?? o.crmLeadId ?? o.crm_lead_id);
           return crmLeadId != null && erpLead === crmLeadId;
-        }) || matches[0];
+        }) ||
+        candidates.find((raw) => {
+          const o = raw as Record<string, unknown>;
+          return erpStartTimeMatchesMeeting(o.startTime ?? o.start, meetingDate, meetingTime);
+        }) ||
+        candidates[0];
       if (preferred && typeof preferred === "object") {
         const id = Number(
           (preferred as Record<string, unknown>).id ??
@@ -6655,7 +6795,13 @@ async function resolveCrmAppointmentIdForMeeting(meeting: {
   return crmAppointmentId;
 }
 
-function crmSyncAuthHeaders(): Record<string, string> {
+/**
+ * Auth for Hub/CRM Design sync.
+ * Prefer API key only. Do NOT attach HUB_PROOF_BEARER_TOKEN by default —
+ * an expired JWT makes Hub return 401 SESSION_EXPIRED and ignore a valid API key
+ * (meeting-outcome then never updates CRM Progress).
+ */
+function crmSyncAuthHeaders(opts?: { includeProofBearer?: boolean }): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Activity-Performed-By": "Design Module Auto",
@@ -6670,9 +6816,11 @@ function crmSyncAuthHeaders(): Record<string, string> {
     headers["x-external-api-key"] = ingestKey;
     headers["x-api-key"] = ingestKey;
   }
-  const bearer = String(process.env.HUB_PROOF_BEARER_TOKEN || process.env.CRM_DEV_BEARER_TOKEN || "").trim();
-  if (bearer && !/^https?:\/\//i.test(bearer)) {
-    headers.Authorization = bearer.startsWith("Bearer ") ? bearer : `Bearer ${bearer}`;
+  if (opts?.includeProofBearer) {
+    const bearer = String(process.env.HUB_PROOF_BEARER_TOKEN || process.env.CRM_DEV_BEARER_TOKEN || "").trim();
+    if (bearer && !/^https?:\/\//i.test(bearer)) {
+      headers.Authorization = bearer.startsWith("Bearer ") ? bearer : `Bearer ${bearer}`;
+    }
   }
   return headers;
 }
@@ -25009,34 +25157,33 @@ app.post("/api/meetings/:id/end", async (req: Request, res: Response) => {
         : null,
     });
 
-    if (crmSync.leadMilestoneUpdated) {
-      return res.json({
-        meeting: {
-          ...meeting,
-          crmAppointmentId: crmSync.crmAppointmentId ?? meeting?.crmAppointmentId ?? null,
-        },
-        crmMilestoneUpdated: true,
-        crmAppointmentOutcomeSynced: crmSync.appointmentOutcomeSynced,
-        crmLeadId: crmSync.crmLeadId,
-        crmAppointmentId: crmSync.crmAppointmentId,
-        progressLabel: "Meeting Successful",
-        crmSyncError: crmSync.appointmentOutcomeSynced ? null : crmSync.error,
-      });
-    }
-
-    return res.status(502).json({
+    // CRM Meeting Management Progress needs appointment meeting-outcome.
+    // Lead milestone alone is not enough if crmAppointmentId was missing / Hub rejected.
+    const crmProgressSynced = crmSync.appointmentOutcomeSynced === true;
+    const payload = {
       meeting: {
         ...meeting,
         crmAppointmentId: crmSync.crmAppointmentId ?? meeting?.crmAppointmentId ?? null,
       },
-      crmMilestoneUpdated: false,
-      crmAppointmentOutcomeSynced: crmSync.appointmentOutcomeSynced,
+      crmMilestoneUpdated: crmSync.leadMilestoneUpdated,
+      crmAppointmentOutcomeSynced: crmProgressSynced,
+      crmLeadId: crmSync.crmLeadId,
       crmAppointmentId: crmSync.crmAppointmentId,
       progressLabel: "Meeting Successful",
-      message:
-        crmSync.error ||
-        "Meeting ended in Design, but CRM milestone was not updated to Meeting Successful",
-    });
+      crmSyncError: crmProgressSynced ? null : crmSync.error,
+      message: crmProgressSynced
+        ? undefined
+        : crmSync.error ||
+          (crmSync.crmAppointmentId == null
+            ? "Meeting ended in Design, but CRM Progress was not updated — no crmAppointmentId on this meeting. CRM must send appointmentId on schedule upsert."
+            : "Meeting ended in Design, but CRM Progress meeting-outcome sync failed"),
+    };
+
+    if (crmProgressSynced || crmSync.leadMilestoneUpdated) {
+      return res.status(crmProgressSynced ? 200 : 502).json(payload);
+    }
+
+    return res.status(502).json(payload);
   } catch (err) {
     if (err instanceof MeetingActionError) return res.status(err.status).json({ message: err.message });
     console.error("end meeting error", err);
@@ -25378,6 +25525,209 @@ app.post("/api/appointment/hub-appointment-cancelled", async (req: Request, res:
     const message = err instanceof Error ? err.message : String(err);
     console.error("[hub-appointment-cancelled]", message);
     return res.status(500).json({ message: "Failed to clear Design lead schedule", error: message });
+  }
+});
+
+/**
+ * Backfill null crm_appointment_id on open CRM meetings.
+ * 1) Prefer Hub: POST /v1/Appointment/design-resync-appointment-ids?limit=
+ * 2) Fallback Design resolve: GET /v1/Appointment?leadId=&leadType= + stamp
+ *
+ * POST /api/appointment/backfill-crm-appointment-ids
+ * Auth: session (admin/DM/TDM) or EXTERNAL_LEAD_INGEST_API_KEY / HUB_SYNC_API_KEY
+ * Body/query: { limit?: number } default 100
+ */
+app.post("/api/appointment/backfill-crm-appointment-ids", async (req: Request, res: Response) => {
+  try {
+    const expectedKey =
+      (process.env.EXTERNAL_LEAD_INGEST_API_KEY || "").trim() ||
+      (process.env.HUB_SYNC_API_KEY || "").trim();
+    const providedKey = String(
+      req.headers["x-api-key"] ||
+        req.headers["x-external-api-key"] ||
+        String(req.headers.authorization || "").replace(/^Bearer\s+/i, ""),
+    ).trim();
+    const apiKeyOk = Boolean(expectedKey && providedKey && providedKey === expectedKey);
+    const actingUser = apiKeyOk ? null : await getUserFromSession(req);
+    if (!apiKeyOk) {
+      if (!actingUser) return res.status(401).json({ message: "Unauthorized" });
+      const role = String(actingUser.role || "").toLowerCase();
+      const allowed = ["admin", "design_manager", "territorial_design_manager", "super_admin"];
+      if (!allowed.includes(role)) {
+        return res.status(403).json({ message: "Only admin / design manager / TDM can backfill" });
+      }
+    }
+
+    const limitRaw = Number(
+      (req.body && (req.body as { limit?: unknown }).limit) ?? req.query.limit ?? 100,
+    );
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 500) : 100;
+
+    // 1) Ask Hub to push missing ids (available after Hub deploy of design-resync).
+    let hubResync: { ok: boolean; status?: number; body?: unknown; error?: string } | null = null;
+    try {
+      const headers = crmSyncAuthHeaders();
+      const bases = Array.from(
+        new Set(
+          [
+            "https://hows.hubinterior.com",
+            String(ERP_BASE_URL || "").replace(/\/$/, ""),
+            String(resolvedErpBaseUrl || "").replace(/\/$/, ""),
+          ].filter(Boolean),
+        ),
+      );
+      for (const base of bases) {
+        const url = `${base}/v1/Appointment/design-resync-appointment-ids?limit=${limit}`;
+        const crmRes = await fetch(url, { method: "POST", headers, body: "{}" });
+        const text = await crmRes.text().catch(() => "");
+        let body: unknown = text;
+        try {
+          body = text ? JSON.parse(text) : {};
+        } catch {
+          body = text;
+        }
+        // Hub not deployed yet → route falls through to /Appointment/{id} → skip.
+        if (crmRes.status === 400 || crmRes.status === 404 || crmRes.status === 500) {
+          const msg = String(
+            (body as { error?: string; userMessage?: string; message?: string })?.error ||
+              (body as { userMessage?: string })?.userMessage ||
+              (body as { message?: string })?.message ||
+              text,
+          );
+          if (/design-resync|not supported|No static resource|Failed to convert/i.test(msg)) {
+            hubResync = { ok: false, status: crmRes.status, error: "Hub design-resync not deployed yet", body };
+            continue;
+          }
+        }
+        if (crmRes.ok) {
+          hubResync = { ok: true, status: crmRes.status, body };
+          // If Hub returns explicit mappings, stamp them into Design.
+          const mappings = Array.isArray(body)
+            ? body
+            : body && typeof body === "object"
+              ? ((body as { items?: unknown[]; results?: unknown[]; data?: unknown[] }).items ||
+                  (body as { results?: unknown[] }).results ||
+                  (body as { data?: unknown[] }).data ||
+                  [])
+              : [];
+          let stampedFromHub = 0;
+          for (const row of mappings) {
+            if (!row || typeof row !== "object") continue;
+            const o = row as Record<string, unknown>;
+            const apptId = Number(o.appointmentId ?? o.crmAppointmentId ?? o.id);
+            const designMeetingId = Number(o.designMeetingId ?? o.meetingId ?? o.leadMeetingId);
+            const designLeadId = Number(o.designLeadId ?? o.leadId);
+            if (!Number.isFinite(apptId) || apptId < 1) continue;
+            if (Number.isFinite(designMeetingId) && designMeetingId > 0) {
+              await stampCrmAppointmentId(pool, designMeetingId, apptId, { force: true });
+              stampedFromHub += 1;
+              continue;
+            }
+            if (Number.isFinite(designLeadId) && designLeadId > 0) {
+              const healed = await healCrmAppointmentIdForLeadMeeting(pool, {
+                leadId: designLeadId,
+                crmAppointmentId: apptId,
+                preferSource: "crm",
+              });
+              if (healed != null) stampedFromHub += 1;
+            }
+          }
+          hubResync = { ...hubResync, body: { raw: body, stampedFromHub } };
+          break;
+        }
+        hubResync = { ok: false, status: crmRes.status, body, error: text.slice(0, 240) };
+      }
+    } catch (err) {
+      hubResync = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    // 2) Design-side resolve for remaining open nulls.
+    const [rows] = await pool.query(
+      `SELECT m.id, m.lead_id AS leadId,
+              DATE_FORMAT(m.meeting_date, '%Y-%m-%d') AS meetingDate,
+              m.meeting_time AS meetingTime,
+              u.name AS designerName
+         FROM lead_meetings m
+         LEFT JOIN users u ON u.id = COALESCE(m.designer_id, (SELECT assigned_designer_id FROM leads WHERE id = m.lead_id LIMIT 1))
+        WHERE m.source = 'crm'
+          AND m.meeting_status <> 'cancelled'
+          AND m.progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')
+          AND (m.crm_appointment_id IS NULL OR m.crm_appointment_id = 0)
+        ORDER BY m.updated_at DESC
+        LIMIT ?`,
+      [limit],
+    );
+    const targets = rows as {
+      id: number;
+      leadId: number;
+      meetingDate?: string | null;
+      meetingTime?: string | null;
+      designerName?: string | null;
+    }[];
+
+    let resolved = 0;
+    let failed = 0;
+    const samples: Array<{ meetingId: number; leadId: number; crmAppointmentId: number | null }> = [];
+    for (const row of targets) {
+      try {
+        const id = await resolveCrmAppointmentIdForMeeting({
+          id: Number(row.id),
+          leadId: Number(row.leadId),
+          crmAppointmentId: null,
+          meetingDate: row.meetingDate,
+          meetingTime: row.meetingTime,
+          designerName: row.designerName,
+        });
+        if (id != null) {
+          resolved += 1;
+          if (samples.length < 20) {
+            samples.push({ meetingId: Number(row.id), leadId: Number(row.leadId), crmAppointmentId: id });
+          }
+        } else {
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+
+    const [coverage] = await pool.query(
+      `SELECT
+         SUM(CASE WHEN meeting_status <> 'cancelled'
+                   AND progress NOT IN ('completed','meeting_never_happened','meeting_abandoned')
+                   AND (crm_appointment_id IS NULL OR crm_appointment_id = 0) THEN 1 ELSE 0 END) AS openNull,
+         SUM(CASE WHEN meeting_status <> 'cancelled'
+                   AND progress NOT IN ('completed','meeting_never_happened','meeting_abandoned')
+                   AND crm_appointment_id IS NOT NULL AND crm_appointment_id > 0 THEN 1 ELSE 0 END) AS openHas
+       FROM lead_meetings
+       WHERE source = 'crm'`,
+    );
+
+    return res.json({
+      ok: true,
+      limit,
+      hubResync,
+      designResolve: {
+        scanned: targets.length,
+        resolved,
+        unresolved: failed,
+        samples,
+      },
+      coverage: (coverage as unknown[])[0] || null,
+      message:
+        resolved > 0
+          ? `Backfilled ${resolved} open meeting(s) with Hub appointmentId`
+          : hubResync?.ok
+            ? "Hub resync accepted; Design resolve found no additional matches"
+            : "No appointment ids resolved. Deploy Hub design-resync + ensure new upserts send appointmentId.",
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[backfill-crm-appointment-ids]", message);
+    return res.status(500).json({ message: "Failed to backfill crm appointment ids", error: message });
   }
 });
 
