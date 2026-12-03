@@ -167,6 +167,9 @@ export function canShowStartMeetingButton(
   historyEvents?: HistoryEventLike[] | null,
 ): boolean {
   if (!lead || getPhaseBucket(lead) !== 'Pre 10%') return false;
+  // Start meeting is only the first Pre 10% visit. DRR uses Meeting Management
+  // (Meeting successful / Meeting never happened), not the wizard.
+  if (leadCrmMeetingIsDrr(lead)) return false;
 
   // Authoritative board/DB signal (queue enriches this from lead_meetings).
   const crmProgress = String(
@@ -234,6 +237,20 @@ export function canShowStartMeetingButton(
   return true;
 }
 
+function leadCrmMeetingIsDrr(lead: LeadshipTypes | null | undefined): boolean {
+  const flag = (lead as { crmMeetingIsDrr?: boolean | number | string | null } | null | undefined)
+    ?.crmMeetingIsDrr;
+  return flag === true || flag === 1 || flag === '1' || flag === 'true';
+}
+
+function boardMeetingIsDrr(meeting: BoardMeetingStartGate | null | undefined): boolean {
+  if (!meeting) return false;
+  const flag = meeting.crmDrrRevisit;
+  if (flag === true || flag === 1 || flag === '1' || flag === 'true') return true;
+  const text = `${meeting.meetingType || ''} ${meeting.projectStage || ''}`.toLowerCase();
+  return text.includes('design refinement') || text.includes('refinement round') || /\bdrr\b/.test(text);
+}
+
 /** Meeting-management board row fields used for Pre 10% Start / End gating. */
 export type BoardMeetingStartGate = {
   meetingDate?: string | null;
@@ -242,11 +259,13 @@ export type BoardMeetingStartGate = {
   progress?: string | null;
   meetingStatus?: string | null;
   projectStage?: string | null;
+  crmDrrRevisit?: boolean | number | string | null;
 };
 
 /** Same Pre 10% / CRM bucket the meeting board uses. */
 export function isPre10CrmBoardMeeting(meeting: BoardMeetingStartGate | null | undefined): boolean {
   if (!meeting) return false;
+  if (boardMeetingIsDrr(meeting)) return false;
   const source = (meeting.source || '').toLowerCase();
   if (source === 'personal') return false;
   if (source === 'crm') return true;
@@ -327,6 +346,7 @@ export function getBoardStartMeetingBlockReason(
   opts?: { loading?: boolean },
 ): BoardStartMeetingBlockReason {
   if (opts?.loading) return 'loading';
+  if (boardMeetingIsDrr(meeting)) return 'not_pre10';
   if (!isPre10CrmBoardMeeting(meeting)) return 'not_pre10';
   if ((meeting?.meetingStatus || '').toLowerCase() === 'cancelled') return 'cancelled';
 
