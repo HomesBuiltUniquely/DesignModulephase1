@@ -2617,6 +2617,19 @@ async function reconcileCrmDrrScheduledMeetings(pool: Pool) {
     const appt = extractCrmAppointmentFromLeadPayload(payload);
     if (!appt.meetingDate || !appt.meetingTime) continue;
     if (appt.meetingDate < fromIso || appt.meetingDate > toIso) continue;
+    // Any DRR row for this day (successful, never happened, or cancelled duplicate)
+    // means the payload slot is already represented. Do not open another copy.
+    const [sameSlotRows] = await pool.query(
+      `SELECT id
+         FROM lead_meetings
+        WHERE lead_id = ?
+          AND source = 'crm'
+          AND COALESCE(is_drr_revisit, 0) = 1
+          AND DATE_FORMAT(meeting_date, '%Y-%m-%d') = ?
+        LIMIT 1`,
+      [leadId, appt.meetingDate],
+    );
+    if ((sameSlotRows as { id?: number }[]).length > 0) continue;
     try {
       await recordCrmMeeting(pool, {
         leadId,
