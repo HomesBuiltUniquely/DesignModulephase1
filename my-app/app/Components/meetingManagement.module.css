@@ -1606,6 +1606,66 @@
   white-space: nowrap;
 }
 
+.kind[data-kind='drr'] {
+  background: #eef4ff;
+  color: #2347a8;
+}
+
+.kind[data-kind='pre10'] {
+  background: #fff4f4;
+  color: #9a1c1c;
+}
+
+.historyToggle {
+  margin-top: 4px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #7a3b3b;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.historyToggle:hover,
+.historyToggle:focus-visible {
+  color: #5c1f1f;
+}
+
+.row[data-history='true'] td {
+  background: #faf7f4;
+}
+
+.row[data-history='true']:hover td,
+.row[data-history='true']:focus-visible td {
+  background: #f3eee8;
+}
+
+.historyIndent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 34px;
+}
+
+.historyMark {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a6a55;
+}
+
+.historyDetail {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mm-muted);
+  line-height: 1.3;
+}
+
 .whenCell {
   white-space: nowrap;
 }

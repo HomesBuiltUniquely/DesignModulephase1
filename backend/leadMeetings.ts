@@ -859,6 +859,10 @@ export async function recordDesignMeetingFromSchedule(
     meetingTime?: string | null;
     meetingType?: string | null;
     meetingMode?: string | null;
+    /** Hub Appointment.id when Design created/updated via source=DESIGN_MODULE. */
+    crmAppointmentId?: number | null;
+    /** Hub scheduleMode — RESCHEDULED_EXISTING must update same Design row. */
+    scheduleMode?: string | null;
     actor?: MeetingActor | null;
   },
 ) {
@@ -879,6 +883,11 @@ export async function recordDesignMeetingFromSchedule(
     return null;
   }
   const mode = input.meetingMode ? String(input.meetingMode).trim().slice(0, 32) : null;
+  const crmAppointmentId =
+    input.crmAppointmentId != null && Number.isFinite(Number(input.crmAppointmentId)) && Number(input.crmAppointmentId) > 0
+      ? Number(input.crmAppointmentId)
+      : null;
+  const scheduleMode = String(input.scheduleMode || "").trim().toUpperCase();
   const active = await activeDesignRow(pool, input.leadId, def.meetingType);
   const [leadRows] = await pool.query("SELECT assigned_designer_id AS designerId FROM leads WHERE id = ? LIMIT 1", [
     input.leadId,
@@ -897,32 +906,71 @@ export async function recordDesignMeetingFromSchedule(
     now,
   );
 
-  if (active) {
+  // Hub says RESCHEDULED_EXISTING / same appointment id → update existing Design row, do not fork.
+  let target = active;
+  if (crmAppointmentId != null) {
+    const [byApptRows] = await pool.query(
+      `${MEETING_SELECT}
+        WHERE m.lead_id = ? AND m.source = 'design_module' AND m.meeting_type = ?
+          AND m.crm_appointment_id = ?
+        ORDER BY m.id DESC LIMIT 1`,
+      [input.leadId, def.meetingType, crmAppointmentId],
+    );
+    const byAppt = (byApptRows as Record<string, unknown>[])[0];
+    if (byAppt) target = mapRow(byAppt);
+  }
+  if (
+    !target &&
+    scheduleMode.includes("RESCHEDULED") &&
+    active
+  ) {
+    target = active;
+  }
+
+  if (target && target.meetingStatus !== "cancelled" && target.progress !== "completed") {
     if (
-      active.meetingDate === dateIso &&
-      normalizeTimeLabel(active.meetingTime) === timeLabel &&
-      (active.meetingMode || null) === mode
+      target.meetingDate === dateIso &&
+      normalizeTimeLabel(target.meetingTime) === timeLabel &&
+      (target.meetingMode || null) === mode
     ) {
-      return active;
+      if (crmAppointmentId != null && target.crmAppointmentId !== crmAppointmentId) {
+        await stampCrmAppointmentId(pool, target.id, crmAppointmentId);
+        return loadMeeting(pool, target.id);
+      }
+      return target;
     }
     await pool.query(
       `UPDATE lead_meetings
           SET meeting_date = ?, meeting_time = ?, meeting_mode = ?, meeting_status = 'rescheduled',
               progress = ?, designer_id = COALESCE(?, designer_id),
+              crm_appointment_id = CASE WHEN ? IS NOT NULL THEN ? ELSE crm_appointment_id END,
               started_at = ?, ended_at = NULL, updated_at = ?
         WHERE id = ?`,
-      [dateIso, timeLabel, mode, progress, designerId, progress === "in_progress" ? now : null, now, active.id],
+      [
+        dateIso,
+        timeLabel,
+        mode,
+        progress,
+        designerId,
+        crmAppointmentId,
+        crmAppointmentId,
+        progress === "in_progress" ? now : null,
+        now,
+        target.id,
+      ],
     );
     await writeHistory(pool, input.leadId, input.actor, "Meeting rescheduled", `Meeting moved to ${dateIso} ${timeLabel || ""}.`.trim(), {
       action: "rescheduled",
-      meetingId: active.id,
+      meetingId: target.id,
       meetingType: def.meetingType,
-      fromDate: active.meetingDate,
-      fromTime: active.meetingTime,
+      fromDate: target.meetingDate,
+      fromTime: target.meetingTime,
       meetingDate: dateIso,
       meetingTime: timeLabel,
+      crmAppointmentId,
+      scheduleMode: scheduleMode || null,
     });
-    return loadMeeting(pool, active.id);
+    return loadMeeting(pool, target.id);
   }
 
   if (await bookingTaskStillComplete(pool, input.leadId, def)) {
@@ -938,9 +986,22 @@ export async function recordDesignMeetingFromSchedule(
   const branch = await leadBranch(pool, input.leadId);
   const [result] = await pool.query(
     `INSERT INTO lead_meetings
-      (lead_id, meeting_date, meeting_time, meeting_type, meeting_mode, meeting_status, progress, designer_id, source, branch, started_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, 'design_module', ?, ?, ?, ?)`,
-    [input.leadId, dateIso, timeLabel, def.meetingType, mode, progress, designerId, branch, progress === "in_progress" ? now : null, now, now],
+      (lead_id, meeting_date, meeting_time, meeting_type, meeting_mode, meeting_status, progress, designer_id, source, branch, crm_appointment_id, started_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, 'design_module', ?, ?, ?, ?, ?)`,
+    [
+      input.leadId,
+      dateIso,
+      timeLabel,
+      def.meetingType,
+      mode,
+      progress,
+      designerId,
+      branch,
+      crmAppointmentId,
+      progress === "in_progress" ? now : null,
+      now,
+      now,
+    ],
   );
   const id = Number((result as ResultSetHeader).insertId);
   await writeHistory(pool, input.leadId, input.actor, "Meeting scheduled", `Meeting scheduled for ${dateIso} ${timeLabel || ""}.`.trim(), {
@@ -950,6 +1011,8 @@ export async function recordDesignMeetingFromSchedule(
     meetingDate: dateIso,
     meetingTime: timeLabel,
     meetingMode: mode,
+    crmAppointmentId,
+    scheduleMode: scheduleMode || null,
   });
   return loadMeeting(pool, id);
 }
@@ -964,6 +1027,43 @@ function crmChannel(value: string | null | undefined): string | null {
   return null;
 }
 
+/** Final CRM attempt results — never rewrite these rows on a later Schedule. */
+function isCrmAttemptLocked(row: Pick<MeetingRow, "progress" | "meetingStatus">): boolean {
+  const progress = String(row.progress || "").toLowerCase();
+  if (row.meetingStatus === "cancelled") return true;
+  return progress === "completed" || progress === "meeting_never_happened" || progress === "meeting_abandoned";
+}
+
+async function loadCrmMeetingByAppointmentId(
+  pool: Pool,
+  leadId: number,
+  crmAppointmentId: number,
+): Promise<MeetingRow | null> {
+  const [byLead] = await pool.query(
+    `${MEETING_SELECT}
+      WHERE m.lead_id = ? AND m.source = 'crm' AND m.crm_appointment_id = ?
+      ORDER BY m.id DESC LIMIT 1`,
+    [leadId, crmAppointmentId],
+  );
+  const leadRow = (byLead as Record<string, unknown>[])[0];
+  if (leadRow) return mapRow(leadRow);
+  const [byAppt] = await pool.query(
+    `${MEETING_SELECT}
+      WHERE m.source = 'crm' AND m.crm_appointment_id = ?
+      ORDER BY m.id DESC LIMIT 1`,
+    [crmAppointmentId],
+  );
+  const anyRow = (byAppt as Record<string, unknown>[])[0];
+  return anyRow ? mapRow(anyRow) : null;
+}
+
+/**
+ * Hub CRM → Design meeting upsert.
+ * One Design row per Hub appointment attempt:
+ * - same crmAppointmentId + open → update that row
+ * - Successful / Never Happen locked → keep history; new Hub id creates a new row
+ * - Pre-10 and DRR stay on separate open rows (is_drr_revisit partition)
+ */
 export async function recordCrmMeeting(
   pool: Pool,
   input: {
@@ -991,20 +1091,14 @@ export async function recordCrmMeeting(
       ? Number(input.crmAppointmentId)
       : null;
 
-  // Successful CRM meetings stay frozen (never rewritten below).
-  // A later CRM booking with a real date+slot (DRR revisit) creates a NEW open row instead.
   // Keep CRM meeting_type as pre_10 so Meeting Management MEETING column badges stay unchanged.
-  // DRR is tracked via meetingLabel / crmDrrRevisit for the filter only.
+  // DRR is tracked via is_drr_revisit / meetingLabel for the filter only.
   const meetingType = "pre_10";
-
-  const [rows] = await pool.query(
-    `${MEETING_SELECT}
-      WHERE m.lead_id = ? AND m.source = 'crm' AND m.meeting_status <> 'cancelled' AND m.progress <> 'completed'
-      ORDER BY m.id DESC LIMIT 1`,
-    [input.leadId],
-  );
-  const active = (rows as Record<string, unknown>[])[0] ? mapRow((rows as Record<string, unknown>[])[0]) : null;
   const now = new Date();
+  const nextDesignerId =
+    input.designerId != null && Number.isFinite(Number(input.designerId)) && Number(input.designerId) > 0
+      ? Number(input.designerId)
+      : null;
   // DRR only when CRM/Hub sends Design Refinement Round label/substage — never “2nd meeting”.
   const drrVisit =
     isCrmDrrLabelText(input.meetingLabel) ||
@@ -1018,7 +1112,8 @@ export async function recordCrmMeeting(
       subStage: input.subStage,
     });
   }
-  if (active) {
+
+  const updateOpenCrmAttempt = async (active: MeetingRow): Promise<MeetingRow | null> => {
     // Hub null/omit slot is a bug upstream — keep existing meeting_time as-is.
     const timeLabel = incomingTime ?? normalizeTimeLabel(active.meetingTime) ?? active.meetingTime;
     if (!incomingTime && active.meetingTime) {
@@ -1027,41 +1122,55 @@ export async function recordCrmMeeting(
         meetingId: active.id,
         keptTime: active.meetingTime,
         dateIso,
+        crmAppointmentId,
       });
     }
     const nextMode = mode || active.meetingMode;
     const sameDate = active.meetingDate === dateIso;
     const sameTime = normalizeTimeLabel(active.meetingTime) === normalizeTimeLabel(timeLabel);
+    const designerChanged =
+      nextDesignerId != null && Number(active.designerId || 0) !== nextDesignerId;
     if (sameDate && sameTime) {
       if (
         active.meetingType !== meetingType ||
         (active.meetingMode || null) !== (nextMode || null) ||
         drrVisit ||
+        designerChanged ||
         (crmAppointmentId != null && active.crmAppointmentId !== crmAppointmentId)
       ) {
         await pool.query(
           `UPDATE lead_meetings
               SET meeting_type = ?, meeting_mode = ?,
+                  designer_id = CASE WHEN ? IS NOT NULL THEN ? ELSE designer_id END,
                   crm_appointment_id = CASE WHEN ? IS NOT NULL THEN ? ELSE crm_appointment_id END,
                   is_drr_revisit = CASE WHEN ? THEN 1 ELSE is_drr_revisit END, updated_at = ?
             WHERE id = ?`,
-          [meetingType, nextMode, crmAppointmentId, crmAppointmentId, drrVisit ? 1 : 0, now, active.id],
-        );
-        return loadMeeting(pool, active.id);
-      }
-      if (crmAppointmentId != null && active.crmAppointmentId !== crmAppointmentId) {
-        await pool.query(
-          `UPDATE lead_meetings SET crm_appointment_id = ?, updated_at = ? WHERE id = ?`,
-          [crmAppointmentId, now, active.id],
+          [
+            meetingType,
+            nextMode,
+            nextDesignerId,
+            nextDesignerId,
+            crmAppointmentId,
+            crmAppointmentId,
+            drrVisit ? 1 : 0,
+            now,
+            active.id,
+          ],
         );
         return loadMeeting(pool, active.id);
       }
       return active;
     }
-    // Date/time truly changed → reschedule. COALESCE so null never wipes time in SQL.
-    // New Hub appointment id (DRR / rebook) replaces the previous one so outcome sync hits the live CRM row.
+    // Date/time changed → reschedule same Hub attempt (same Design row).
     const progress = nextMeetingProgress(
-      { ...active, meetingDate: dateIso, meetingTime: timeLabel, meetingStatus: "rescheduled", progress: "scheduled", startedAt: null },
+      {
+        ...active,
+        meetingDate: dateIso,
+        meetingTime: timeLabel,
+        meetingStatus: "rescheduled",
+        progress: "scheduled",
+        startedAt: null,
+      },
       now,
     );
     await pool.query(
@@ -1069,6 +1178,7 @@ export async function recordCrmMeeting(
           SET meeting_date = ?, meeting_time = COALESCE(?, meeting_time), meeting_mode = ?, meeting_type = ?, meeting_status = 'rescheduled',
               reschedule_count = reschedule_count + 1,
               progress = ?, started_at = NULL, ended_at = NULL,
+              designer_id = CASE WHEN ? IS NOT NULL THEN ? ELSE designer_id END,
               crm_appointment_id = CASE WHEN ? IS NOT NULL THEN ? ELSE crm_appointment_id END,
               is_drr_revisit = CASE WHEN ? THEN 1 ELSE is_drr_revisit END, updated_at = ?
         WHERE id = ?`,
@@ -1078,6 +1188,8 @@ export async function recordCrmMeeting(
         mode || active.meetingMode,
         meetingType,
         progress,
+        nextDesignerId,
+        nextDesignerId,
         crmAppointmentId,
         crmAppointmentId,
         drrVisit ? 1 : 0,
@@ -1096,60 +1208,161 @@ export async function recordCrmMeeting(
       crmAppointmentId,
     });
     return loadMeeting(pool, active.id);
-  }
+  };
 
-  // New schedule must include a real slot — null slot from Hub is a bug; do not create "Time not set".
-  if (!incomingTime) {
-    console.warn("[recordCrmMeeting] skip create — Hub sent date without slot", {
-      leadId: input.leadId,
-      dateIso,
-      rawSlot: input.meetingTime ?? null,
-    });
-    return null;
-  }
-  const timeLabel = incomingTime;
-  const progress = nextMeetingProgress(
-    {
-      meetingStatus: "scheduled",
-      progress: "scheduled",
+  const createCrmAttempt = async (): Promise<MeetingRow | null> => {
+    // New schedule must include a real slot — null slot from Hub is a bug; do not create "Time not set".
+    if (!incomingTime) {
+      console.warn("[recordCrmMeeting] skip create — Hub sent date without slot", {
+        leadId: input.leadId,
+        dateIso,
+        rawSlot: input.meetingTime ?? null,
+        crmAppointmentId,
+      });
+      return null;
+    }
+    const timeLabel = incomingTime;
+    const progress = nextMeetingProgress(
+      {
+        meetingStatus: "scheduled",
+        progress: "scheduled",
+        meetingDate: dateIso,
+        meetingTime: timeLabel,
+        source: "crm",
+        startedAt: null,
+      },
+      now,
+    );
+    const branch = await leadBranch(pool, input.leadId);
+    const [result] = await pool.query(
+      `INSERT INTO lead_meetings
+        (lead_id, meeting_date, meeting_time, meeting_type, meeting_mode, meeting_status, progress, designer_id, source, branch, is_drr_revisit, crm_appointment_id, started_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, 'crm', ?, ?, ?, ?, ?, ?)`,
+      [
+        input.leadId,
+        dateIso,
+        timeLabel,
+        meetingType,
+        mode,
+        progress,
+        nextDesignerId,
+        branch,
+        drrVisit ? 1 : 0,
+        crmAppointmentId,
+        progress === "in_progress" ? now : null,
+        now,
+        now,
+      ],
+    );
+    const id = Number((result as ResultSetHeader).insertId);
+    await writeHistory(pool, input.leadId, input.actor, "Meeting scheduled", `CRM meeting scheduled for ${dateIso} ${timeLabel || ""}.`.trim(), {
+      action: "scheduled",
+      meetingId: id,
+      source: "crm",
       meetingDate: dateIso,
       meetingTime: timeLabel,
-      source: "crm",
-      startedAt: null,
-    },
-    now,
-  );
-  const branch = await leadBranch(pool, input.leadId);
-  const [result] = await pool.query(
-    `INSERT INTO lead_meetings
-      (lead_id, meeting_date, meeting_time, meeting_type, meeting_mode, meeting_status, progress, designer_id, source, branch, is_drr_revisit, crm_appointment_id, started_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, 'crm', ?, ?, ?, ?, ?, ?)`,
-    [
-      input.leadId,
-      dateIso,
-      timeLabel,
-      meetingType,
-      mode,
-      progress,
-      input.designerId ?? null,
-      branch,
-      drrVisit ? 1 : 0,
       crmAppointmentId,
-      progress === "in_progress" ? now : null,
-      now,
-      now,
-    ],
+      isDrr: drrVisit,
+    });
+    return loadMeeting(pool, id);
+  };
+
+  // 1) Prefer exact Hub appointment attempt.
+  if (crmAppointmentId != null) {
+    const byAppt = await loadCrmMeetingByAppointmentId(pool, input.leadId, crmAppointmentId);
+    if (byAppt) {
+      if (isCrmAttemptLocked(byAppt)) {
+        console.info("[recordCrmMeeting] Hub attempt locked — leave history; ignore schedule on same id", {
+          leadId: input.leadId,
+          meetingId: byAppt.id,
+          crmAppointmentId,
+          progress: byAppt.progress,
+          meetingStatus: byAppt.meetingStatus,
+        });
+        return byAppt;
+      }
+      return updateOpenCrmAttempt(byAppt);
+    }
+  }
+
+  // 2) Open mutable attempt for this kind only (Pre-10 vs DRR). Never reuse Never Happen / Successful.
+  const [openRows] = await pool.query(
+    `${MEETING_SELECT}
+      WHERE m.lead_id = ? AND m.source = 'crm'
+        AND m.meeting_status <> 'cancelled'
+        AND m.progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')
+        AND COALESCE(m.is_drr_revisit, 0) = ?
+      ORDER BY m.id DESC LIMIT 1`,
+    [input.leadId, drrVisit ? 1 : 0],
   );
-  const id = Number((result as ResultSetHeader).insertId);
-  await writeHistory(pool, input.leadId, input.actor, "Meeting scheduled", `CRM meeting scheduled for ${dateIso} ${timeLabel || ""}.`.trim(), {
-    action: "scheduled",
-    meetingId: id,
-    source: "crm",
-    meetingDate: dateIso,
-    meetingTime: timeLabel,
-    crmAppointmentId,
-  });
-  return loadMeeting(pool, id);
+  const open = (openRows as Record<string, unknown>[])[0]
+    ? mapRow((openRows as Record<string, unknown>[])[0])
+    : null;
+
+  if (open) {
+    const openApptId =
+      open.crmAppointmentId != null && Number(open.crmAppointmentId) > 0 ? Number(open.crmAppointmentId) : null;
+    // Different Hub id while another open attempt exists → close old open, create new attempt.
+    // Avoids two live Pre-10/DRR rows for the same lead+kind.
+    if (crmAppointmentId != null && openApptId != null && openApptId !== crmAppointmentId) {
+      console.info("[recordCrmMeeting] new Hub appointmentId while open attempt exists — supersede old + create new", {
+        leadId: input.leadId,
+        openMeetingId: open.id,
+        openCrmAppointmentId: openApptId,
+        incomingCrmAppointmentId: crmAppointmentId,
+        drrVisit,
+      });
+      await supersedeOpenCrmMeetingAttempt(pool, open, {
+        reason: `Superseded by new Hub appointment ${crmAppointmentId}`,
+        actor: input.actor,
+        replacementCrmAppointmentId: crmAppointmentId,
+      });
+      return createCrmAttempt();
+    }
+    return updateOpenCrmAttempt(open);
+  }
+
+  // 3) No open row for this kind → new Design meeting attempt.
+  return createCrmAttempt();
+}
+
+/** Close one open CRM attempt so a newer Hub appointmentId can own the live slot. */
+async function supersedeOpenCrmMeetingAttempt(
+  pool: Pool,
+  row: MeetingRow,
+  input: {
+    reason: string;
+    actor?: MeetingActor | null;
+    replacementCrmAppointmentId?: number | null;
+  },
+): Promise<void> {
+  if (isCrmAttemptLocked(row)) return;
+  const now = new Date();
+  const reason = String(input.reason || "Superseded by new Hub appointment").slice(0, 500);
+  await pool.query(
+    `UPDATE lead_meetings
+        SET meeting_status = 'cancelled',
+            cancel_reason = ?,
+            updated_at = ?
+      WHERE id = ?
+        AND meeting_status <> 'cancelled'
+        AND progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')`,
+    [reason, now, row.id],
+  );
+  await writeHistory(
+    pool,
+    row.leadId,
+    input.actor,
+    "Meeting cancelled",
+    reason,
+    {
+      action: "superseded",
+      meetingId: row.id,
+      source: "crm",
+      crmAppointmentId: row.crmAppointmentId ?? null,
+      replacementCrmAppointmentId: input.replacementCrmAppointmentId ?? null,
+    },
+  );
 }
 
 export async function markDesignMeetingCompleted(
@@ -1280,22 +1493,102 @@ export async function rescheduleLeadMeeting(
 }
 
 /**
+ * Cancel one Hub appointment attempt by crm_appointment_id.
+ * Prefer this over lead-wide cancel when Hub sends appointmentId.
+ */
+export async function cancelCrmMeetingByAppointmentId(
+  pool: Pool,
+  leadId: number,
+  crmAppointmentId: number,
+  input: { reason?: string | null; actor?: MeetingActor | null; from?: string | null } = {},
+): Promise<number> {
+  if (!Number.isInteger(leadId) || leadId < 1) return 0;
+  if (!Number.isFinite(crmAppointmentId) || crmAppointmentId < 1) return 0;
+  await ensureLeadMeetingsTable(pool);
+  const reason = String(input.reason || "").trim() || "Meeting Cancelled from CRM";
+  const [rows] = await pool.query(
+    `SELECT id FROM lead_meetings
+      WHERE lead_id = ? AND source = 'crm' AND crm_appointment_id = ?
+        AND meeting_status <> 'cancelled'
+        AND progress <> 'completed'`,
+    [leadId, crmAppointmentId],
+  );
+  let ids = (rows as { id?: unknown }[])
+    .map((row) => Number(row.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (ids.length === 0) {
+    const [anyRows] = await pool.query(
+      `SELECT id, lead_id AS leadId FROM lead_meetings
+        WHERE source = 'crm' AND crm_appointment_id = ?
+          AND meeting_status <> 'cancelled'
+          AND progress <> 'completed'
+        ORDER BY id DESC LIMIT 1`,
+      [crmAppointmentId],
+    );
+    const any = (anyRows as { id?: number; leadId?: number }[])[0];
+    if (any?.id) ids = [Number(any.id)];
+  }
+  if (ids.length === 0) return 0;
+
+  const now = new Date();
+  await pool.query(
+    `UPDATE lead_meetings
+        SET meeting_status = 'cancelled', cancel_reason = ?, updated_at = ?
+      WHERE id IN (${ids.map(() => "?").join(",")})`,
+    [reason.slice(0, 500), now, ...ids],
+  );
+  await writeHistory(
+    pool,
+    leadId,
+    input.actor,
+    "Meeting cancelled",
+    `CRM meeting cancelled (appointment ${crmAppointmentId}). ${reason}`.trim(),
+    {
+      action: "cancelled",
+      source: "crm",
+      reason,
+      meetingIds: ids,
+      crmAppointmentId,
+      from: String(input.from || "external_upsert").trim() || "external_upsert",
+    },
+  );
+  return ids.length;
+}
+
+/**
  * Hub/CRM cancel via external-upsert or hub-appointment-cancelled —
  * marks open Pre 10% CRM meetings cancelled.
+ * Does not touch Successful / Never Happen history.
+ * When Hub sends appointmentId, prefer `cancelCrmMeetingByAppointmentId`.
  * Design-board cancel stays blocked for CRM rows (`assertDesignMutable`).
  */
 export async function cancelCrmMeetingsForLead(
   pool: Pool,
   leadId: number,
-  input: { reason?: string | null; actor?: MeetingActor | null; from?: string | null },
+  input: {
+    reason?: string | null;
+    actor?: MeetingActor | null;
+    from?: string | null;
+    /** When set, cancel only that Hub attempt. */
+    crmAppointmentId?: number | null;
+  },
 ): Promise<number> {
   if (!Number.isInteger(leadId) || leadId < 1) return 0;
+  const byAppt =
+    input.crmAppointmentId != null && Number.isFinite(Number(input.crmAppointmentId)) && Number(input.crmAppointmentId) > 0
+      ? Number(input.crmAppointmentId)
+      : null;
+  if (byAppt != null) {
+    return cancelCrmMeetingByAppointmentId(pool, leadId, byAppt, input);
+  }
   await ensureLeadMeetingsTable(pool);
   const reason = String(input.reason || "").trim() || "Meeting Cancelled from CRM";
+  // Lead-wide fallback: only open mutable attempts (not Successful / Never Happen).
   const [rows] = await pool.query(
     `SELECT id FROM lead_meetings
       WHERE lead_id = ? AND source = 'crm'
-        AND meeting_status <> 'cancelled' AND progress <> 'completed'`,
+        AND meeting_status <> 'cancelled'
+        AND progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')`,
     [leadId],
   );
   const ids = (rows as { id?: unknown }[])
@@ -1571,12 +1864,12 @@ export async function endCrmMeeting(
     [now, now, row.id],
   );
   const isDrr = opts?.isDrr === true || row.isDrrRevisit === true;
-  // One Successful Pre 10% per lead — cancel leftover bookings from earlier dates/backfill.
+  // Close leftover *open* Pre-10 bookings only.
+  // Never rewrite past Successful / Never Happen history (CRM attempt model).
   if (!isDrr) {
     await pool.query(
       `UPDATE lead_meetings
           SET meeting_status = 'cancelled',
-              progress = 'meeting_never_happened',
               cancel_reason = COALESCE(
                 NULLIF(TRIM(cancel_reason), ''),
                 'Superseded by Meeting Successful'
@@ -1586,10 +1879,8 @@ export async function endCrmMeeting(
           AND source = 'crm'
           AND id <> ?
           AND COALESCE(is_drr_revisit, 0) = 0
-          AND (
-            progress = 'completed'
-            OR meeting_status <> 'cancelled'
-          )`,
+          AND meeting_status <> 'cancelled'
+          AND progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')`,
       [now, row.leadId, row.id],
     );
   }
@@ -1660,16 +1951,79 @@ export async function stampCrmAppointmentId(
   pool: Pool,
   meetingId: number,
   crmAppointmentId: number,
+  opts?: { force?: boolean },
 ): Promise<void> {
   if (!Number.isFinite(meetingId) || meetingId < 1) return;
   if (!Number.isFinite(crmAppointmentId) || crmAppointmentId < 1) return;
   await ensureLeadMeetingsTable(pool);
+  if (opts?.force) {
+    await pool.query(
+      `UPDATE lead_meetings
+          SET crm_appointment_id = ?, updated_at = ?
+        WHERE id = ?`,
+      [crmAppointmentId, new Date(), meetingId],
+    );
+    return;
+  }
   await pool.query(
     `UPDATE lead_meetings
         SET crm_appointment_id = COALESCE(crm_appointment_id, ?), updated_at = ?
       WHERE id = ?`,
     [crmAppointmentId, new Date(), meetingId],
   );
+}
+
+/**
+ * Heal null crm_appointment_id on the latest open CRM/design meeting for a lead
+ * (Hub omit / late resolve). Does not touch locked Successful / Never Happen rows
+ * unless meetingId is explicit.
+ */
+export async function healCrmAppointmentIdForLeadMeeting(
+  pool: Pool,
+  input: {
+    leadId: number;
+    crmAppointmentId: number;
+    meetingId?: number | null;
+    meetingDate?: string | null;
+    preferSource?: "crm" | "design_module" | null;
+  },
+): Promise<number | null> {
+  const crmAppointmentId = Number(input.crmAppointmentId);
+  if (!Number.isFinite(crmAppointmentId) || crmAppointmentId < 1) return null;
+  if (!Number.isInteger(input.leadId) || input.leadId < 1) return null;
+  await ensureLeadMeetingsTable(pool);
+
+  if (input.meetingId != null && Number(input.meetingId) > 0) {
+    await stampCrmAppointmentId(pool, Number(input.meetingId), crmAppointmentId, { force: true });
+    return Number(input.meetingId);
+  }
+
+  const dateIso = normalizeDateIso(input.meetingDate);
+  const sourceFilter =
+    input.preferSource === "crm" || input.preferSource === "design_module"
+      ? " AND m.source = ?"
+      : "";
+  const params: unknown[] = [input.leadId];
+  if (sourceFilter) params.push(input.preferSource);
+  if (dateIso) params.push(dateIso);
+
+  const [rows] = await pool.query(
+    `SELECT m.id
+       FROM lead_meetings m
+      WHERE m.lead_id = ?
+        ${sourceFilter}
+        AND m.meeting_status <> 'cancelled'
+        AND m.progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')
+        AND (m.crm_appointment_id IS NULL OR m.crm_appointment_id = 0)
+        ${dateIso ? " AND DATE_FORMAT(m.meeting_date, '%Y-%m-%d') = ?" : ""}
+      ORDER BY m.id DESC
+      LIMIT 1`,
+    params,
+  );
+  const id = Number((rows as { id?: number }[])[0]?.id);
+  if (!Number.isFinite(id) || id < 1) return null;
+  await stampCrmAppointmentId(pool, id, crmAppointmentId, { force: true });
+  return id;
 }
 
 /** True when this CRM row is a Design Refinement Round (DRR) revisit. */
@@ -1692,7 +2046,9 @@ export async function startActiveCrmMeetingForLead(pool: Pool, leadId: number, a
   const today = kolkataParts().date;
   const [rows] = await pool.query(
     `${MEETING_SELECT}
-      WHERE m.lead_id = ? AND m.source = 'crm' AND m.meeting_status <> 'cancelled' AND m.progress <> 'completed'
+      WHERE m.lead_id = ? AND m.source = 'crm'
+        AND m.meeting_status <> 'cancelled'
+        AND m.progress NOT IN ('completed', 'meeting_never_happened', 'meeting_abandoned')
         AND DATE_FORMAT(m.meeting_date, '%Y-%m-%d') = ?
       ORDER BY m.id DESC LIMIT 1`,
     [leadId, today],
@@ -2261,6 +2617,19 @@ async function reconcileCrmDrrScheduledMeetings(pool: Pool) {
     const appt = extractCrmAppointmentFromLeadPayload(payload);
     if (!appt.meetingDate || !appt.meetingTime) continue;
     if (appt.meetingDate < fromIso || appt.meetingDate > toIso) continue;
+    // Any DRR row for this day (successful, never happened, or cancelled duplicate)
+    // means the payload slot is already represented. Do not open another copy.
+    const [sameSlotRows] = await pool.query(
+      `SELECT id
+         FROM lead_meetings
+        WHERE lead_id = ?
+          AND source = 'crm'
+          AND COALESCE(is_drr_revisit, 0) = 1
+          AND DATE_FORMAT(meeting_date, '%Y-%m-%d') = ?
+        LIMIT 1`,
+      [leadId, appt.meetingDate],
+    );
+    if ((sameSlotRows as { id?: number }[]).length > 0) continue;
     try {
       await recordCrmMeeting(pool, {
         leadId,
@@ -2542,12 +2911,13 @@ export async function listLeadMeetings(
   // - multiple Successful (non-DRR) across days → 1 row (Amrutha Nov 4 + Nov 22)
   // - other days in the selected range still show (scheduled / never happened / etc.)
   // Never partition by raw id for DRR — false is_drr_revisit on backfill dups inflated the board.
+  // DRR (live or cancelled leftovers) share one partition per lead+day so duplicates collapse.
+  // Successful Pre-10 stays separate (pre10_done) and must not hide a same-day DRR.
   const boardPre10Partition = `CASE
             WHEN board.source = 'crm'
               OR LOWER(REPLACE(IFNULL(board.meetingType, ''), '-', '_')) IN ('pre_10', 'pre10')
             THEN CASE
               WHEN COALESCE(board.crmDrrRevisit, 0) = 1
-                AND LOWER(IFNULL(board.meetingStatus, '')) <> 'cancelled'
               THEN CONCAT('drr:', board.meetingDate)
               WHEN board.progress = 'completed'
               THEN 'pre10_done'
@@ -2947,13 +3317,14 @@ async function cleanupOrphanMeetingRows(pool: Pool) {
     [now],
   );
   // Collapse CRM/Pre10 storms (same lead+day inserted dozens of times by backfill races).
-  // Keep the strongest progress row; cancel the rest so they stop filling board scans.
+  // IMPORTANT: partition Pre-10 vs DRR separately — a Successful Pre-10 must NOT cancel
+  // a same-day Design Refinement Round (that caused duplicate DRR recreate loops).
   await pool.query(
     `UPDATE lead_meetings m
         JOIN (
           SELECT id,
                  ROW_NUMBER() OVER (
-                   PARTITION BY lead_id, meeting_date
+                   PARTITION BY lead_id, meeting_date, CASE WHEN COALESCE(is_drr_revisit, 0) = 1 THEN 'drr' ELSE 'pre10' END
                    ORDER BY
                      CASE progress
                        WHEN 'completed' THEN 6
@@ -2977,14 +3348,20 @@ async function cleanupOrphanMeetingRows(pool: Pool) {
             m.progress = 'meeting_never_happened',
             m.cancel_reason = COALESCE(
               NULLIF(TRIM(m.cancel_reason), ''),
-              'Duplicate Pre 10% row (same lead+day)'
+              CASE
+                WHEN COALESCE(m.is_drr_revisit, 0) = 1 THEN 'Duplicate DRR row (same lead+day)'
+                ELSE 'Duplicate Pre 10% row (same lead+day)'
+              END
             ),
             m.updated_at = ?
       WHERE m.progress <> 'completed'
         AND (
           m.meeting_status <> 'cancelled'
           OR m.progress <> 'meeting_never_happened'
-          OR IFNULL(m.cancel_reason, '') <> 'Duplicate Pre 10% row (same lead+day)'
+          OR IFNULL(m.cancel_reason, '') NOT IN (
+            'Duplicate Pre 10% row (same lead+day)',
+            'Duplicate DRR row (same lead+day)'
+          )
         )`,
     [now],
   );

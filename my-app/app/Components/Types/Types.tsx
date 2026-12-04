@@ -129,6 +129,8 @@ export type LeadshipTypes = {
     crmMeetingProgress?: string | null;
     /** Latest CRM Pre 10% meeting date (YYYY-MM-DD) from lead_meetings. */
     crmMeetingDate?: string | null;
+    /** Latest CRM visit is a Design Refinement Round — Start meeting stays on the first Pre 10% only. */
+    crmMeetingIsDrr?: boolean | null;
     /** External intake customer name (formData.customer_name) */
     intakeCustomerName?: string | null;
     /** External intake configuration (e.g. rawPayload.configuration) */
