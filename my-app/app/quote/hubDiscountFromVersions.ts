@@ -42,6 +42,7 @@ type AccumPct = {
   woodwork: number;
   accessories: number;
   constructionHw: number;
+  additionalHardware: number;
   services: number;
 };
 
@@ -61,7 +62,7 @@ function pickAmountIfPresent(text: string, label: string): number | undefined {
 
 function mergeDefinedPct(target: AccumPct, src: Record<string, unknown> | null | undefined): void {
   if (!src) return;
-  for (const key of ['woodwork', 'accessories', 'constructionHw', 'services'] as const) {
+  for (const key of ['woodwork', 'accessories', 'constructionHw', 'additionalHardware', 'services'] as const) {
     if (src[key] == null || src[key] === '') continue;
     const n = asNum(src[key]);
     target[key] = n;
@@ -146,7 +147,13 @@ export function discountMetaFromVersionHints(
       : versions;
   const walk = rows.length > 0 ? rows : versions;
 
-  const pct: AccumPct = { woodwork: 0, accessories: 0, constructionHw: 0, services: 0 };
+  const pct: AccumPct = {
+    woodwork: 0,
+    accessories: 0,
+    constructionHw: 0,
+    additionalHardware: 0,
+    services: 0,
+  };
   let amount = 0;
   let additional = 0;
   let any = false;
@@ -170,12 +177,14 @@ export function discountMetaFromVersionHints(
     const accessories = pickPctIfPresent(summary, 'Accessories');
     const constructionHw = pickPctIfPresent(summary, 'Construction Hardware');
     const services = pickPctIfPresent(summary, 'Services');
+    const additionalHardware = pickPctIfPresent(summary, 'Additional Hardware');
     const nextAmount = pickAmountIfPresent(summary, 'Category discount amount');
     const nextAdditional = pickAmountIfPresent(summary, 'Additional discount');
     if (woodwork != null) pct.woodwork = woodwork;
     if (accessories != null) pct.accessories = accessories;
     if (constructionHw != null) pct.constructionHw = constructionHw;
     if (services != null) pct.services = services;
+    if (additionalHardware != null) pct.additionalHardware = additionalHardware;
     if (nextAmount != null) amount = nextAmount;
     if (nextAdditional != null) additional = nextAdditional;
     any = true;

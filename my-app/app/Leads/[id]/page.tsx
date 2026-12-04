@@ -208,16 +208,19 @@ export default function ProjectDetailPage() {
     const isHubPassAdmin = ['admin', 'super_admin', 'superadmin'].includes(
         (authUser?.role || '').toLowerCase(),
     );
+    const quoteRoleKey = (authUser?.role || '').toLowerCase();
     const quoteDiscountCapProfile = [
+        'design_manager',
+        'territorial_design_manager',
+        'deputy_general_manager',
+        'admin',
         'super_admin',
         'superadmin',
-        'admin',
-        'sales_admin',
-        'sales_manager',
-        'sales_executive',
-    ].includes((authUser?.role || '').toLowerCase())
-        ? ('crm-elevated' as const)
-        : ('standard' as const);
+    ].includes(quoteRoleKey)
+        ? ('unrestricted' as const)
+        : ['sales_admin', 'sales_manager', 'sales_executive'].includes(quoteRoleKey)
+          ? ('crm-elevated' as const)
+          : ('standard' as const);
     
     // State to track WHICH card is maximized (null = none)
     const [activeCard, setActiveCard] = useState<string | null>(null);

@@ -67,6 +67,7 @@ const GRANULAR_CATEGORIES: GranularCategory[] = [
 type ExtraCategory = {
   key: string;
   label: string;
+  hubPctKey?: string;
   quotePriceKeys: string[];
   quoteDiscountKeys: string[];
   quoteFactorKeys: string[];
@@ -115,6 +116,7 @@ const EXTRA_CATEGORIES: ExtraCategory[] = [
   {
     key: 'additionalHardware',
     label: 'Additional Hardware',
+    hubPctKey: 'additionalHardware',
     quotePriceKeys: ['addHardwarePrice', 'additionalHardwarePrice', 'additionalHWPrice', 'addlHardwarePrice'],
     quoteDiscountKeys: ['addHardwareDiscount', 'additionalHardwareDiscount'],
     quoteFactorKeys: [],
@@ -390,7 +392,13 @@ export function sumDiscountBreakdownAmounts(rows: QuoteDiscountBreakdownRow[]): 
   return rows.reduce((sum, row) => sum + (row.discountAmount ?? 0), 0);
 }
 
-const HUB_PAYABLE_DISCOUNT_KEYS = new Set(['woodwork', 'accessories', 'services', 'additionalDiscount']);
+const HUB_PAYABLE_DISCOUNT_KEYS = new Set([
+  'woodwork',
+  'accessories',
+  'services',
+  'additionalHardware',
+  'additionalDiscount',
+]);
 
 /** Rupee discounts that should reduce Total Payable (Hub category % + additional). */
 export function sumHubEditableDiscountAmounts(rows: QuoteDiscountBreakdownRow[]): number {
@@ -400,7 +408,7 @@ export function sumHubEditableDiscountAmounts(rows: QuoteDiscountBreakdownRow[])
   }, 0);
 }
 
-const HUB_PCT_CATEGORY_KEYS = ['woodwork', 'accessories', 'services'] as const;
+const HUB_PCT_CATEGORY_KEYS = ['woodwork', 'accessories', 'services', 'additionalHardware'] as const;
 
 /**
  * Rupee hub discount to subtract from this quote.

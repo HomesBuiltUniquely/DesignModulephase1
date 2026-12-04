@@ -1073,18 +1073,19 @@ export function QuoteExperience({ quoteId: quoteIdProp, preloadedPayload }: Quot
     Boolean(versionFetchId) &&
     resolvedLeadId != null &&
     resolvedLeadId > 0;
-  // CRM (any editor role): woodwork up to 45% inclusive. Design Module DM / TDM / DGM / admin stay unrestricted.
+  // CRM sales: woodwork up to 45%, other categories 5%. Design DM / TDM / DGM / admin stay unrestricted on the internal quote link too.
   const fromCrmQuoteContext = isInternalMode || viaCrmDiscountEdit || isCrmSalesQuoteRole;
-  const discountCapProfile: DiscountCapProfile = fromCrmQuoteContext && canEditDiscountByCrmRole
-    ? 'crm-elevated'
-    : !fromCrmQuoteContext &&
-        (quoteDesignManager ||
-          quoteRoleEarly === 'territorial_design_manager' ||
-          quoteRoleEarly === 'deputy_general_manager' ||
-          quoteRoleEarly === 'admin' ||
-          quoteRoleEarly === 'super_admin' ||
-          quoteRoleEarly === 'superadmin')
-      ? 'unrestricted'
+  const designLeadershipUnrestricted =
+    quoteDesignManager ||
+    quoteRole === 'territorial_design_manager' ||
+    quoteRole === 'deputy_general_manager' ||
+    quoteRole === 'admin' ||
+    quoteRole === 'super_admin' ||
+    quoteRole === 'superadmin';
+  const discountCapProfile: DiscountCapProfile = designLeadershipUnrestricted
+    ? 'unrestricted'
+    : fromCrmQuoteContext && canEditDiscountByCrmRole
+      ? 'crm-elevated'
       : 'standard';
 
   const handleSaveDiscount = async (savePayload: QuoteCategoryDiscountSavePayload) => {

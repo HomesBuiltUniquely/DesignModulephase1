@@ -10,6 +10,7 @@ export type DiscountCategoryKey =
   | 'woodwork'
   | 'accessories'
   | 'constructionHw'
+  | 'additionalHardware'
   | 'services'
   | string;
 
@@ -46,11 +47,12 @@ export type CategoryDiscountPctMap = {
   woodwork: number;
   accessories: number;
   constructionHw: number;
+  additionalHardware: number;
   services: number;
 };
 
 export function emptyCategoryDiscountPct(): CategoryDiscountPctMap {
-  return { woodwork: 0, accessories: 0, constructionHw: 0, services: 0 };
+  return { woodwork: 0, accessories: 0, constructionHw: 0, additionalHardware: 0, services: 0 };
 }
 
 export function clampCategoryDiscountPctMap(
@@ -61,6 +63,7 @@ export function clampCategoryDiscountPctMap(
     woodwork: clampDiscountPctForCategory('woodwork', src.woodwork),
     accessories: clampDiscountPctForCategory('accessories', src.accessories),
     constructionHw: 0,
+    additionalHardware: clampDiscountPctForCategory('additionalHardware', src.additionalHardware),
     services: clampDiscountPctForCategory('services', src.services),
   };
 }

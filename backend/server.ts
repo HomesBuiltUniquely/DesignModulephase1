@@ -11038,16 +11038,19 @@ function maxQuoteCategoryDiscountPct(key: string, mode: QuoteDiscountCapMode): n
 }
 
 function resolveQuoteDiscountCapMode(role: string, fromCrmModule: boolean): QuoteDiscountCapMode {
-  // CRM (any sales/admin role): woodwork up to 45% inclusive. Above 45% needs Design DM/TDM/admin.
-  if (fromCrmModule) return "crm_elevated";
+  // Design leadership can set Services (and other categories) above 5%, including on the internal quote link.
   if (
     role === "admin" ||
+    role === "super_admin" ||
+    role === "superadmin" ||
     role === "territorial_design_manager" ||
     role === "deputy_general_manager" ||
     role === "design_manager"
   ) {
     return "unrestricted";
   }
+  // CRM sales: woodwork up to 45% inclusive. Other categories stay at 5%.
+  if (fromCrmModule) return "crm_elevated";
   return "standard";
 }
 
@@ -11109,6 +11112,55 @@ function quotePayableAmount(payload: Record<string, unknown>): number | null {
   return null;
 }
 
+function additionalHardwareRoomPrice(room: Record<string, unknown>): number {
+  const keys = [
+    "addHardwarePrice",
+    "additionalHardwarePrice",
+    "additionalHWPrice",
+    "addlHardwarePrice",
+    "hardwarePrice",
+  ];
+  let best = 0;
+  for (const key of keys) {
+    const n = parseFiniteNumber(room[key]);
+    if (n != null && n > best) best = n;
+  }
+  const lines = room.hardwares;
+  if (Array.isArray(lines)) {
+    let lineSum = 0;
+    for (const row of lines) {
+      if (!row || typeof row !== "object") continue;
+      const rec = row as Record<string, unknown>;
+      const n = parseFiniteNumber(rec.price) ?? parseFiniteNumber(rec.totalPrice) ?? parseFiniteNumber(rec.amount);
+      if (n != null && n > 0) lineSum += n;
+    }
+    if (lineSum > best) best = lineSum;
+  }
+  return best;
+}
+
+function sumQuoteAdditionalHardwarePrice(payload: Record<string, unknown> | null | undefined): number {
+  if (!payload) return 0;
+  let max = 0;
+  for (const host of quotePayloadHosts(payload)) {
+    for (const key of ["addHardwarePrice", "additionalHardwarePrice", "additionalHWPrice", "addlHardwarePrice"]) {
+      const n = parseFiniteNumber(host[key]);
+      if (n != null && n > max) max = n;
+    }
+    for (const key of ["optionDetails", "quoteOptionsData", "roomWiseSummary"] as const) {
+      const rooms = host[key];
+      if (!Array.isArray(rooms)) continue;
+      let roomSum = 0;
+      for (const item of rooms) {
+        if (!item || typeof item !== "object") continue;
+        roomSum += additionalHardwareRoomPrice(item as Record<string, unknown>);
+      }
+      if (roomSum > max) max = roomSum;
+    }
+  }
+  return max;
+}
+
 function roomCategoryGrossPrice(room: Record<string, unknown>, category: "woodwork" | "accessories" | "services"): number {
   if (category === "woodwork") {
     return (
@@ -11158,12 +11210,15 @@ function sumQuoteCategoryPrice(
 
 function computeHubCategoryDiscountAmount(
   payload: Record<string, unknown> | null | undefined,
-  pct: { woodwork: number; accessories: number; services: number },
+  pct: { woodwork: number; accessories: number; services: number; additionalHardware?: number },
 ): number {
   const ww = sumQuoteCategoryPrice(payload, "woodwork");
   const acc = sumQuoteCategoryPrice(payload, "accessories");
   const svc = sumQuoteCategoryPrice(payload, "services");
-  return Math.round((ww * pct.woodwork + acc * pct.accessories + svc * pct.services) / 100);
+  const hw = sumQuoteAdditionalHardwarePrice(payload);
+  return Math.round(
+    (ww * pct.woodwork + acc * pct.accessories + svc * pct.services + hw * (pct.additionalHardware ?? 0)) / 100,
+  );
 }
 
 function clampQuoteCategoryDiscountPct(
@@ -11175,6 +11230,15 @@ function clampQuoteCategoryDiscountPct(
   if (key === "constructionHw") return 0;
   const max = maxQuoteCategoryDiscountPct(key, capMode);
   return Math.max(0, Math.min(max, Math.round(n * 100) / 100));
+}
+
+function storedCategoryPct(payload: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  if (!payload) return {};
+  for (const host of quotePayloadHosts(payload)) {
+    const pct = host.hubCategoryDiscountPct;
+    if (pct && typeof pct === "object" && !Array.isArray(pct)) return pct as Record<string, unknown>;
+  }
+  return {};
 }
 
 function buildHubCategoryDiscountMeta(
@@ -11189,6 +11253,11 @@ function buildHubCategoryDiscountMeta(
       woodwork: clampQuoteCategoryDiscountPct("woodwork", categoryPct.woodwork, capMode),
       accessories: clampQuoteCategoryDiscountPct("accessories", categoryPct.accessories, capMode),
       constructionHw: clampQuoteCategoryDiscountPct("constructionHw", categoryPct.constructionHw, capMode),
+      additionalHardware: clampQuoteCategoryDiscountPct(
+        "additionalHardware",
+        categoryPct.additionalHardware,
+        capMode,
+      ),
       services: clampQuoteCategoryDiscountPct("services", categoryPct.services, capMode),
     },
     hubCategoryDiscountAmount: amount,
@@ -11272,6 +11341,7 @@ function hubMetaFromDiscountState(ds: Record<string, unknown>): Record<string, u
       woodwork: parseFiniteNumber(ds.woodwork) ?? 0,
       accessories: parseFiniteNumber(ds.accessories) ?? 0,
       constructionHw: parseFiniteNumber(ds.constructionHw) ?? 0,
+      additionalHardware: parseFiniteNumber(ds.additionalHardware) ?? 0,
       services: parseFiniteNumber(ds.services) ?? 0,
     },
     hubCategoryDiscountAmount: Math.round(parseFiniteNumber(ds.amount) ?? 0),
@@ -11299,6 +11369,7 @@ function discountStateLooksExplicit(ds: Record<string, unknown>): boolean {
     ds.accessories != null ||
     ds.services != null ||
     ds.constructionHw != null ||
+    ds.additionalHardware != null ||
     ds.hubCategoryDiscountAmount != null ||
     ds.hubAdditionalDiscountAmount != null ||
     ds.hubCategoryDiscountPct != null
@@ -11349,6 +11420,7 @@ async function loadLatestVersionHubMeta(
             woodwork: pickPct("Woodwork"),
             accessories: pickPct("Accessories"),
             constructionHw: pickPct("Construction Hardware"),
+            additionalHardware: pickPct("Additional Hardware"),
             services: pickPct("Services"),
           },
           hubCategoryDiscountAmount: pickAmount("Category discount amount"),
@@ -11963,10 +12035,15 @@ app.patch("/api/crm/leads/:leadId/quotes/:quoteId/discount", async (req: Request
     const pctObj = discountMeta.hubCategoryDiscountPct;
     if (pctObj && typeof pctObj === "object" && !Array.isArray(pctObj)) {
       const p = pctObj as Record<string, unknown>;
+      const incoming = categoryPct && typeof categoryPct === "object" ? (categoryPct as Record<string, unknown>) : null;
+      if (incoming && incoming.additionalHardware == null) {
+        p.additionalHardware = storedCategoryPct(snapshotPayload).additionalHardware ?? 0;
+      }
       const computedAmount = computeHubCategoryDiscountAmount(snapshotPayload, {
         woodwork: parseFiniteNumber(p.woodwork) ?? 0,
         accessories: parseFiniteNumber(p.accessories) ?? 0,
         services: parseFiniteNumber(p.services) ?? 0,
+        additionalHardware: parseFiniteNumber(p.additionalHardware) ?? 0,
       });
       const storedAmt = parseFiniteNumber(discountMeta.hubCategoryDiscountAmount) ?? 0;
       discountMeta = {
@@ -22595,7 +22672,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
     }
 
     if (discountCapMode !== "unrestricted") {
-      for (const key of ["woodwork", "accessories", "constructionHw", "services"]) {
+      for (const key of ["woodwork", "accessories", "constructionHw", "services", "additionalHardware"]) {
         const requestedPct = Math.round((parseFiniteNumber(categoryValues[key]) ?? 0) * 100) / 100;
         // Woodwork: 45% inclusive is allowed. Do not interpolate an older 40% cap.
         const limit =
@@ -22634,6 +22711,14 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
       woodwork: clampQuoteCategoryDiscountPct("woodwork", categoryValues.woodwork, discountCapMode),
       accessories: clampQuoteCategoryDiscountPct("accessories", categoryValues.accessories, discountCapMode),
       constructionHw: 0,
+      additionalHardware:
+        categoryValues.additionalHardware == null
+          ? Math.max(0, parseFiniteNumber(storedCategoryPct(snapshotPayload).additionalHardware) ?? 0)
+          : clampQuoteCategoryDiscountPct(
+              "additionalHardware",
+              categoryValues.additionalHardware,
+              discountCapMode,
+            ),
       services: clampQuoteCategoryDiscountPct("services", categoryValues.services, discountCapMode),
     };
     const computedAmount = computeHubCategoryDiscountAmount(snapshotPayload, clampedPct);
@@ -22679,6 +22764,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
       woodwork: 0,
       accessories: 0,
       constructionHw: 0,
+      additionalHardware: 0,
       services: 0,
       amount: 0,
       additionalDiscount: 0,
@@ -22696,6 +22782,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
         woodwork: parseFiniteNumber(pct.woodwork) ?? 0,
         accessories: parseFiniteNumber(pct.accessories) ?? 0,
         constructionHw: parseFiniteNumber(pct.constructionHw) ?? 0,
+        additionalHardware: parseFiniteNumber(pct.additionalHardware) ?? 0,
         services: parseFiniteNumber(pct.services) ?? 0,
         amount: Math.round(parseFiniteNumber(meta.hubCategoryDiscountAmount) ?? 0),
         additionalDiscount: Math.round(parseFiniteNumber(meta.hubAdditionalDiscountAmount) ?? 0),
@@ -22733,6 +22820,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
         woodwork: parseFiniteNumber(prevCat.woodwork) ?? 0,
         accessories: parseFiniteNumber(prevCat.accessories) ?? 0,
         constructionHw: parseFiniteNumber(prevCat.constructionHw) ?? 0,
+        additionalHardware: parseFiniteNumber(prevCat.additionalHardware) ?? 0,
         services: parseFiniteNumber(prevCat.services) ?? 0,
         amount: Math.round(parseFiniteNumber(prevDiscount.amount) ?? 0),
         additionalDiscount: Math.round(prevAdditional),
@@ -22748,6 +22836,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
       woodwork: parseFiniteNumber(savedPct.woodwork) ?? 0,
       accessories: parseFiniteNumber(savedPct.accessories) ?? 0,
       constructionHw: parseFiniteNumber(savedPct.constructionHw) ?? 0,
+      additionalHardware: parseFiniteNumber(savedPct.additionalHardware) ?? 0,
       services: parseFiniteNumber(savedPct.services) ?? 0,
       amount: Math.round(amountToStore),
       additionalDiscount: Math.round(additionalDiscount),
@@ -22757,6 +22846,8 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
     const isSameAccessories = previousDiscountState.accessories === targetDiscountState.accessories;
     const isSameServices = previousDiscountState.services === targetDiscountState.services;
     const isSameConstructionHw = previousDiscountState.constructionHw === targetDiscountState.constructionHw;
+    const isSameAdditionalHardware =
+      previousDiscountState.additionalHardware === targetDiscountState.additionalHardware;
     const isSameAmount = previousDiscountState.amount === targetDiscountState.amount;
     const isSameAdditional = previousDiscountState.additionalDiscount === targetDiscountState.additionalDiscount;
 
@@ -22765,6 +22856,7 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
       isSameAccessories &&
       isSameServices &&
       isSameConstructionHw &&
+      isSameAdditionalHardware &&
       isSameAmount &&
       isSameAdditional;
 
@@ -22785,6 +22877,11 @@ app.patch("/api/leads/:id/quotes/:quoteId/discount", async (req: Request, res: R
     }
     if (previousDiscountState.services !== targetDiscountState.services) {
       changesList.push(`Services: ${previousDiscountState.services}% -> ${targetDiscountState.services}%`);
+    }
+    if (previousDiscountState.additionalHardware !== targetDiscountState.additionalHardware) {
+      changesList.push(
+        `Additional Hardware: ${previousDiscountState.additionalHardware}% -> ${targetDiscountState.additionalHardware}%`,
+      );
     }
     if (previousDiscountState.constructionHw !== targetDiscountState.constructionHw) {
       changesList.push(

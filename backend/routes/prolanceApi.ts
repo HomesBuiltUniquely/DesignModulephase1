@@ -1240,6 +1240,7 @@ function accumulateHubMetaFromVersionRows(
     woodwork: 0,
     accessories: 0,
     constructionHw: 0,
+    additionalHardware: 0,
     services: 0,
   };
   let amount = 0;
@@ -1253,7 +1254,7 @@ function accumulateHubMetaFromVersionRows(
         nested && typeof nested === "object" && !Array.isArray(nested)
           ? (nested as Record<string, unknown>)
           : ds;
-      for (const key of ["woodwork", "accessories", "constructionHw", "services"] as const) {
+      for (const key of ["woodwork", "accessories", "constructionHw", "additionalHardware", "services"] as const) {
         if (src[key] == null) continue;
         const n = parseFiniteNum(src[key]);
         if (n != null) pct[key] = n;
@@ -1270,12 +1271,14 @@ function accumulateHubMetaFromVersionRows(
     const accessories = pickPctIfPresent(summary, "Accessories");
     const constructionHw = pickPctIfPresent(summary, "Construction Hardware");
     const services = pickPctIfPresent(summary, "Services");
+    const additionalHardware = pickPctIfPresent(summary, "Additional Hardware");
     const nextAmount = pickAmountIfPresent(summary, "Category discount amount");
     const nextAdditional = pickAmountIfPresent(summary, "Additional discount");
     if (woodwork != null) pct.woodwork = woodwork;
     if (accessories != null) pct.accessories = accessories;
     if (constructionHw != null) pct.constructionHw = constructionHw;
     if (services != null) pct.services = services;
+    if (additionalHardware != null) pct.additionalHardware = additionalHardware;
     if (nextAmount != null) amount = nextAmount;
     if (nextAdditional != null) additional = nextAdditional;
     any = true;
@@ -1458,6 +1461,7 @@ function metaFromDiscountRow(ds: Record<string, unknown>): Record<string, unknow
       woodwork: parseFiniteNum(ds.woodwork) ?? 0,
       accessories: parseFiniteNum(ds.accessories) ?? 0,
       constructionHw: parseFiniteNum(ds.constructionHw) ?? 0,
+      additionalHardware: parseFiniteNum(ds.additionalHardware) ?? 0,
       services: parseFiniteNum(ds.services) ?? 0,
     },
     hubCategoryDiscountAmount: Math.round(parseFiniteNum(ds.amount) ?? 0),

@@ -17,6 +17,7 @@ export type QuoteCategoryDiscountSavePayload = {
     woodwork: number;
     accessories: number;
     constructionHw: number;
+    additionalHardware: number;
     services: number;
   };
   /** Sum of category % discounts (rupees). */
@@ -50,7 +51,7 @@ type Props = {
   onPreviewDiscountChange?: (discountAmount: number) => void;
 };
 
-const EDITABLE_KEYS = ['woodwork', 'accessories', 'services'] as const;
+const EDITABLE_KEYS = ['woodwork', 'accessories', 'services', 'additionalHardware'] as const;
 
 function pctFromRows(
   rows: QuoteDiscountBreakdownRow[],
@@ -60,6 +61,7 @@ function pctFromRows(
     woodwork: 0,
     accessories: 0,
     services: 0,
+    additionalHardware: 0,
     constructionHw: 0,
   };
   for (const key of EDITABLE_KEYS) {
@@ -196,6 +198,7 @@ export function QuoteDiscountDetails({
           woodwork: draftPct.woodwork,
           accessories: draftPct.accessories,
           constructionHw: 0,
+          additionalHardware: draftPct.additionalHardware,
           services: draftPct.services,
         },
         amount,
