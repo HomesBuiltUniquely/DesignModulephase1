@@ -66,7 +66,10 @@ function pctFromRows(
   };
   for (const key of EDITABLE_KEYS) {
     const row = rows.find((r) => r.key === key);
-    out[key] = clampDiscountPctForCategory(key, row?.discountPct ?? 0, capProfile);
+    const saved = row?.discountPct ?? 0;
+    const clamped = clampDiscountPctForCategory(key, saved, capProfile);
+    // Keep a saved Services percent above the role cap so the internal quote matches the database.
+    out[key] = key === 'services' && saved > clamped ? saved : clamped;
   }
   return out;
 }
@@ -89,7 +92,8 @@ function previewRow(
   capProfile: DiscountCapProfile,
 ): { discountedPrice: number; discountAmount: number; discountPct: number } {
   const price = row.price ?? 0;
-  const pct = clampDiscountPctForCategory(row.key, draftPct, capProfile);
+  const capped = clampDiscountPctForCategory(row.key, draftPct, capProfile);
+  const pct = row.key === 'services' && draftPct > capped ? draftPct : capped;
   const discountAmount = price > 0 && pct > 0 ? Math.round((price * pct) / 100) : 0;
   return {
     discountPct: pct,
