@@ -48,16 +48,10 @@ const GRANULAR_CATEGORIES: GranularCategory[] = [
     key: 'constructionHw',
     label: 'Construction Hardware',
     hubPctKey: 'constructionHw',
-    quotePriceKeys: ['consHardwarePrice', 'hardwarePrice', 'additionalHardwarePrice'],
-    quoteDiscountKeys: ['consHardwareDiscount', 'hardwareDiscount', 'additionalHardwareDiscount'],
+    quotePriceKeys: ['consHardwarePrice'],
+    quoteDiscountKeys: ['consHardwareDiscount', 'hardwareDiscount'],
     quoteFactorKeys: ['hardwareFactor'],
-    roomPrice: (o) =>
-      (asNum(o.consHardwarePrice) ??
-        asNum(o.hardwarePrice) ??
-        asNum(o.additionalHWPrice) ??
-        asNum(o.addHardwarePrice) ??
-        asNum(o.additionalHardwarePrice) ??
-        0),
+    roomPrice: (o) => asNum(o.consHardwarePrice) ?? 0,
   },
   {
     key: 'services',
@@ -78,7 +72,35 @@ type ExtraCategory = {
   quoteFactorKeys: string[];
   optionPriceKeys: string[];
   lineItemArrayKey?: string;
+  roomPrice?: (o: Record<string, unknown>) => number;
 };
+
+function additionalHardwareRoomPrice(o: Record<string, unknown>): number {
+  const keys = [
+    'addHardwarePrice',
+    'additionalHardwarePrice',
+    'additionalHWPrice',
+    'addlHardwarePrice',
+    'hardwarePrice',
+  ];
+  let best = 0;
+  for (const key of keys) {
+    const n = asNum(o[key]);
+    if (n != null && n > best) best = n;
+  }
+  const lines = o.hardwares;
+  if (Array.isArray(lines)) {
+    let lineSum = 0;
+    for (const row of lines) {
+      if (!row || typeof row !== 'object') continue;
+      const rec = row as Record<string, unknown>;
+      const n = asNum(rec.price) ?? asNum(rec.totalPrice) ?? asNum(rec.amount);
+      if (n != null && n > 0) lineSum += n;
+    }
+    if (lineSum > best) best = lineSum;
+  }
+  return best;
+}
 
 const EXTRA_CATEGORIES: ExtraCategory[] = [
   {
@@ -89,6 +111,16 @@ const EXTRA_CATEGORIES: ExtraCategory[] = [
     quoteFactorKeys: ['appliancesFactor'],
     optionPriceKeys: ['appliancesPrice'],
     lineItemArrayKey: 'appliances',
+  },
+  {
+    key: 'additionalHardware',
+    label: 'Additional Hardware',
+    quotePriceKeys: ['addHardwarePrice', 'additionalHardwarePrice', 'additionalHWPrice', 'addlHardwarePrice'],
+    quoteDiscountKeys: ['addHardwareDiscount', 'additionalHardwareDiscount'],
+    quoteFactorKeys: [],
+    optionPriceKeys: ['addHardwarePrice', 'additionalHardwarePrice', 'additionalHWPrice', 'addlHardwarePrice'],
+    lineItemArrayKey: 'hardwares',
+    roomPrice: additionalHardwareRoomPrice,
   },
   {
     key: 'worktops',
@@ -315,7 +347,12 @@ export function buildQuoteDiscountBreakdown(
   }
 
   for (const cat of EXTRA_CATEGORIES) {
-    const row = buildRow(cat, quoteObj, roomSets, cat.key === 'worktops');
+    const row = buildRow(
+      cat,
+      quoteObj,
+      roomSets,
+      cat.key === 'worktops' || cat.key === 'additionalHardware',
+    );
     if (row) rows.push(row);
   }
 
