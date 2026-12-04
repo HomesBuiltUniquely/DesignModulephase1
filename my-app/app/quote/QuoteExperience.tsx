@@ -295,39 +295,48 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
   const discountBreakdown = buildQuoteDiscountBreakdown(breakdownSource, optionDetailsRaw, summaryRows);
   const hubDisc = resolveHubPayableDiscount(breakdownSource, discountBreakdown);
   const disc = hubDisc > 0 ? hubDisc : discount || 0;
+  const categoryGross = discountBreakdown.reduce((sum, row) => {
+    if (row.key === 'flatDiscount' || row.key === 'additionalDiscount') return sum;
+    return sum + Math.max(0, row.price ?? 0);
+  }, 0);
+  // Room totals from Prolance omit Additional Hardware (and can omit other buckets the breakdown shows).
+  const quoteGross =
+    categoryGross > sumRoomTotals + Math.max(500, sumRoomTotals * 0.02) ? categoryGross : sumRoomTotals;
 
   let interiorProjectAmount: number | null;
   let totalPayableAmount: number | null;
 
-  if (rooms.length > 0 && sumRoomTotals > 0) {
-    interiorProjectAmount = sumRoomTotals;
-    const tolerance = Math.max(500, sumRoomTotals * 0.02);
+  if (rooms.length > 0 && quoteGross > 0) {
+    interiorProjectAmount = quoteGross;
+    const tolerance = Math.max(500, quoteGross * 0.02);
     const apiPayable = pickedPayable;
     const apiPlausible =
       hubDisc <= 0 &&
       apiPayable != null &&
-      apiPayable >= sumRoomTotals - disc - tolerance &&
-      (Math.abs(apiPayable - sumRoomTotals) <= tolerance || apiPayable >= sumRoomTotals - disc);
+      apiPayable >= quoteGross - disc - tolerance &&
+      (Math.abs(apiPayable - quoteGross) <= tolerance || apiPayable >= quoteGross - disc);
     if (hubDisc > 0) {
       const fees = pickedFeesExplicit ?? 0;
-      const grossFromRooms = sumRoomTotals + fees;
-      if (apiPayable != null && apiPayable > 0) {
+      const grossWithFees = quoteGross + fees;
+      if (quoteGross !== sumRoomTotals) {
+        totalPayableAmount = Math.max(0, grossWithFees - hubDisc);
+      } else if (apiPayable != null && apiPayable > 0) {
         const looksNet =
-          grossFromRooms > 0 &&
-          Math.abs(apiPayable - (grossFromRooms - hubDisc)) <= Math.max(500, hubDisc * 0.08);
+          grossWithFees > 0 &&
+          Math.abs(apiPayable - (grossWithFees - hubDisc)) <= Math.max(500, hubDisc * 0.08);
         const looksGross =
-          grossFromRooms > 0 &&
-          Math.abs(apiPayable - grossFromRooms) <= Math.max(500, grossFromRooms * 0.02);
+          grossWithFees > 0 &&
+          Math.abs(apiPayable - grossWithFees) <= Math.max(500, grossWithFees * 0.02);
         totalPayableAmount =
           looksNet && !looksGross ? apiPayable : Math.max(0, apiPayable - hubDisc);
       } else {
-        totalPayableAmount = Math.max(0, grossFromRooms - hubDisc);
+        totalPayableAmount = Math.max(0, grossWithFees - hubDisc);
       }
     } else if (apiPlausible) {
       totalPayableAmount = apiPayable;
     } else {
       const fees = pickedFeesExplicit ?? 0;
-      totalPayableAmount = sumRoomTotals + fees - disc;
+      totalPayableAmount = quoteGross + fees - disc;
     }
   } else if (rooms.length > 0) {
     interiorProjectAmount = pickedInterior ?? pickedTotalPrice ?? null;
