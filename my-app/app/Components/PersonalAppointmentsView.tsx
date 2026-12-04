@@ -71,6 +71,7 @@ export default function PersonalAppointmentsView() {
         currentUserName={user.name}
         canApprove={canApproveFullDayLeave}
         canPickTeamMember={canPickTeamMember}
+        loadOwnRequests={isDesigner || isDesignManager}
         showReviewerInfo={showReviewerInfo}
         approverRole={user.role}
         refreshKey={refreshKey}

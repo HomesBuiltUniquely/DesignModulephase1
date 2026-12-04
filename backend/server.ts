@@ -26412,11 +26412,6 @@ app.get("/api/appointment/full-day/mine", async (req: Request, res: Response) =>
     const actingUser = await getUserFromSession(req);
     if (!actingUser) return res.status(401).json({ message: "Unauthorized" });
 
-    const role = (actingUser.role || "").toLowerCase();
-    if (!["designer", "design_manager"].includes(role)) {
-      return res.status(403).json({ message: "Not allowed" });
-    }
-
     const [rows] = await pool.query(
       `SELECT * FROM designer_full_day_requests
        WHERE designer_id = ?

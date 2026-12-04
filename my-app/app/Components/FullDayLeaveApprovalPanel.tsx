@@ -32,6 +32,7 @@ type Props = {
   currentUserName?: string;
   canApprove: boolean;
   canPickTeamMember?: boolean;
+  loadOwnRequests?: boolean;
   showReviewerInfo?: boolean;
   approverRole?: string;
   refreshKey?: number;
@@ -110,6 +111,7 @@ export function FullDayLeaveApprovalPanel({
   currentUserName = "",
   canApprove,
   canPickTeamMember = false,
+  loadOwnRequests = true,
   showReviewerInfo = false,
   approverRole = "",
   refreshKey = 0,
@@ -138,18 +140,18 @@ export function FullDayLeaveApprovalPanel({
       const headers = buildAuthHeaders(sessionId);
       const tasks: Promise<void>[] = [];
 
-      tasks.push(
-        fetch(`${apiBase}/api/appointment/full-day/mine`, { headers, credentials: "include" })
-          .then(async (r) => {
-            if (r.status === 403) {
-              setMyRequests([]);
-              return;
-            }
-            const data = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(data?.message || "Failed to load your requests");
-            setMyRequests(Array.isArray(data.requests) ? data.requests : []);
-          }),
-      );
+      if (loadOwnRequests) {
+        tasks.push(
+          fetch(`${apiBase}/api/appointment/full-day/mine`, { headers, credentials: "include" })
+            .then(async (r) => {
+              const data = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(data?.message || "Failed to load your requests");
+              setMyRequests(Array.isArray(data.requests) ? data.requests : []);
+            }),
+        );
+      } else {
+        setMyRequests([]);
+      }
 
       if (canPickTeamMember) {
         tasks.push(
@@ -172,7 +174,7 @@ export function FullDayLeaveApprovalPanel({
     } finally {
       setLoading(false);
     }
-  }, [apiBase, sessionId, canPickTeamMember]);
+  }, [apiBase, sessionId, canPickTeamMember, loadOwnRequests]);
 
   useEffect(() => {
     void loadData();
