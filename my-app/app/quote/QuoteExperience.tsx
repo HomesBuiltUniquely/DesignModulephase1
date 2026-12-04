@@ -15,7 +15,7 @@ import {
   type QuoteDiscountBreakdownRow,
 } from '@/app/quote/quoteDiscountBreakdown';
 import type { QuoteRoom } from '@/app/quote/quoteTypes';
-import { extractLineItemPrice, extractUnitDisplayPrice, mergeQuoteLineItemArrays } from '@/app/quote/quoteLineItems';
+import { extractLineItemPrice, extractUnitDisplayPrice, mapAdditionalHardwareLines, mergeQuoteLineItemArrays, resolveAdditionalHardwarePrice } from '@/app/quote/quoteLineItems';
 import { applyDiscountMetaToLocalPayload } from '@/app/quote/applyQuoteDiscountLocally';
 import {
   discountMetaFromLatestVersionHint,
@@ -242,7 +242,8 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
           if (a != null && a > 0 && b != null && b > 0) return Math.max(a, b);
           return (a != null && a > 0 ? a : b) ?? a ?? b;
         })(),
-        additionalHWPrice: asNum(r.additionalHWPrice),
+        additionalHWPrice: resolveAdditionalHardwarePrice(r, d),
+        hardwaresList: mapAdditionalHardwareLines(r, d),
         roomRev: asStr(d.roomRev),
         matlInfo: asStr(d.matlInfo) === '-' ? '' : asStr(d.matlInfo),
         units: unitsRaw.map((u) => {

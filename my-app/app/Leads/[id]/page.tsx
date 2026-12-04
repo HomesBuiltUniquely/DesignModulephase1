@@ -49,7 +49,7 @@ import {
     type QuoteCategoryDiscountSavePayload,
 } from '@/app/quote/QuoteDiscountDetails';
 import { applyDiscountMetaToLocalPayload } from '@/app/quote/applyQuoteDiscountLocally';
-import { extractUnitDisplayPrice } from '@/app/quote/quoteLineItems';
+import { extractUnitDisplayPrice, mapAdditionalHardwareLines, resolveAdditionalHardwarePrice } from '@/app/quote/quoteLineItems';
 import { createProlanceProjectViaApi } from '@/app/lib/prolanceApiCreateProject';
 import { extractQuoteIdFromBody, runProlanceGetQuoteApiFlow } from '@/app/lib/prolanceApiGetQuote';
 import {
@@ -651,7 +651,8 @@ export default function ProjectDetailPage() {
                           appliancesPrice: extractNumber(o.appliancesPrice),
                           skirtingsPrice: extractNumber(o.skirtingsPrice),
                           worktopsPrice: extractNumber(o.worktopsPrice),
-                          additionalHWPrice: extractNumber(o.additionalHWPrice),
+                          additionalHWPrice: resolveAdditionalHardwarePrice(o),
+                          hardwaresList: mapAdditionalHardwareLines(o),
                           matlInfo: extractString(o.matlInfo) || '',
                           roomRev: extractString(o.roomRev) || '',
                           units: units.map((u) => ({
@@ -691,6 +692,7 @@ export default function ProjectDetailPage() {
                   skirtingsPrice: number | null;
                   worktopsPrice: number | null;
                   additionalHWPrice: number | null;
+                  hardwaresList: Array<{ description: string; qty: number | null; uom: string; price: number | null }>;
                   matlInfo: string;
                   roomRev: string;
                   units: Array<{ label: string; cabinetClass: string; description: string; dimensions: string; price: number | null }>;
@@ -3250,6 +3252,22 @@ export default function ProjectDetailPage() {
                                                                                             <p className="font-semibold text-gray-900">{l.description}</p>
                                                                                             <p className="text-gray-600">Size: {l.dimensions}</p>
                                                                                             <p className="font-semibold text-gray-900">Price: {formatCurrency(l.price)}</p>
+                                                                                        </div>
+                                                                                    ))}
+                                                                                </div>
+                                                                            </div>
+                                                                        ) : null}
+                                                                        {opt.hardwaresList?.length ? (
+                                                                            <div>
+                                                                                <p className="text-xs font-semibold uppercase tracking-wide text-gray-700">Additional hardware</p>
+                                                                                <div className="mt-2 space-y-2">
+                                                                                    {opt.hardwaresList.map((h, hIdx) => (
+                                                                                        <div key={`${h.description}-${hIdx}`} className="rounded border border-gray-200 bg-white p-2 text-xs">
+                                                                                            <p className="font-semibold text-gray-900">{h.description}</p>
+                                                                                            <p className="text-gray-600">
+                                                                                                Qty: {h.qty ?? '-'} {h.uom}
+                                                                                            </p>
+                                                                                            <p className="font-semibold text-gray-900">Price: {formatCurrency(h.price)}</p>
                                                                                         </div>
                                                                                     ))}
                                                                                 </div>

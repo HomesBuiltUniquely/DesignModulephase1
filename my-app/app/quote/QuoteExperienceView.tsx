@@ -647,6 +647,31 @@ export function QuoteExperienceView(props: Props) {
                             </div>
                           ) : null}
 
+                          {room.hardwaresList.length > 0 ? (
+                            <div className="rounded-xl border border-[#ece6df]">
+                              <div className="border-b border-[#ece6df] px-4 py-3 text-sm font-semibold text-[#2a1d14] sm:text-base">
+                                Additional hardware ({room.hardwaresList.length} items)
+                              </div>
+                              <div className="divide-y divide-[#ece6df]">
+                                {room.hardwaresList.map((h, idx) => (
+                                  <div key={`${h.description}-${idx}`} className="flex items-start justify-between gap-3 p-3 sm:p-4">
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-[#2a1d14] sm:text-sm">{h.description}</p>
+                                      {h.qty != null || h.uom ? (
+                                        <p className="mt-0.5 text-[10px] text-[#9a928c] sm:text-xs">
+                                          Qty: {h.qty ?? '01'} {h.uom}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                    <p className="shrink-0 text-xs font-bold tabular-nums sm:text-sm" style={{ color: QUOTE.red }}>
+                                      {inr(h.price)}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+
                           {room.servicesList.length > 0 ? (
                             <div className="rounded-xl border border-[#ece6df]">
                               <div className="border-b border-[#ece6df] px-4 py-3 text-sm font-semibold text-[#2a1d14] sm:text-base">

@@ -11,6 +11,7 @@ export type QuoteRoom = {
   skirtingsPrice: number | null;
   worktopsPrice: number | null;
   additionalHWPrice: number | null;
+  hardwaresList: Array<{ description: string; qty: number | null; uom: string; price: number | null }>;
   roomRev: string;
   matlInfo: string;
   units: Array<{ label: string; cabinetClass: string; description: string; dimensions: string; price: number | null }>;

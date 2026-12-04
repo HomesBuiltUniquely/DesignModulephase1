@@ -551,7 +551,17 @@ export async function runProlanceGetQuoteApiFlow(params: {
                             appliancesPrice: baseItem.appliancesPrice ?? it?.appliancesPrice,
                             skirtingsPrice: baseItem.skirtingsPrice ?? it?.skirtingsPrice,
                             worktopsPrice: baseItem.worktopsPrice ?? it?.worktopsPrice,
-                            additionalHWPrice: baseItem.additionalHWPrice ?? it?.additionalHWPrice,
+                            additionalHWPrice:
+                                baseItem.additionalHWPrice ??
+                                baseItem.addHardwarePrice ??
+                                baseItem.additionalHardwarePrice ??
+                                it?.additionalHWPrice ??
+                                it?.addHardwarePrice ??
+                                it?.additionalHardwarePrice,
+                            hardwares: mergeQuoteLineItemArrays(
+                                Array.isArray(baseItem.hardwares) ? baseItem.hardwares : [],
+                                Array.isArray(it?.hardwares) ? (it.hardwares as unknown[]) : [],
+                            ),
                             units: mergeQuoteLineItemArrays(
                                 Array.isArray(baseItem.units) ? baseItem.units : [],
                                 Array.isArray(it?.units) ? (it.units as unknown[]) : [],

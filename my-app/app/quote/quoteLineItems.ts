@@ -111,3 +111,58 @@ export function mergeQuoteLineItemArrays(a: unknown[], b: unknown[]): Record<str
   add(Array.isArray(b) ? b : []);
   return order.map((k) => map.get(k)!).filter(Boolean);
 }
+
+const ADDITIONAL_HW_PRICE_KEYS = [
+  'additionalHWPrice',
+  'additionalHardwarePrice',
+  'addHardwarePrice',
+  'addlHardwarePrice',
+] as const;
+
+function sumHardwareLinePrices(rows: unknown): number {
+  if (!Array.isArray(rows)) return 0;
+  return rows.reduce((sum, item) => {
+    const o = asObj(item);
+    return sum + (extractUnitDisplayPrice(o) ?? extractLineItemPrice(o) ?? 0);
+  }, 0);
+}
+
+/** Prolance puts extra hardware on `hardwares`, not always on `additionalHWPrice`. */
+export function resolveAdditionalHardwarePrice(
+  ...sources: Array<Record<string, unknown> | null | undefined>
+): number | null {
+  let best: number | null = null;
+  for (const src of sources) {
+    if (!src) continue;
+    for (const key of ADDITIONAL_HW_PRICE_KEYS) {
+      const n = asNum(src[key]);
+      if (n != null && n > 0) best = best == null ? n : Math.max(best, n);
+    }
+    const fromLines = sumHardwareLinePrices(src.hardwares);
+    if (fromLines > 0) best = best == null ? fromLines : Math.max(best, fromLines);
+  }
+  return best;
+}
+
+export type QuoteHardwareLine = {
+  description: string;
+  qty: number | null;
+  uom: string;
+  price: number | null;
+};
+
+export function mapAdditionalHardwareLines(
+  ...sources: Array<Record<string, unknown> | null | undefined>
+): QuoteHardwareLine[] {
+  const lists = sources.map((src) => (src && Array.isArray(src.hardwares) ? src.hardwares : []));
+  const merged = lists.reduce<Record<string, unknown>[]>(
+    (acc, list) => mergeQuoteLineItemArrays(acc, list),
+    [],
+  );
+  return merged.map((row) => ({
+    description: asStr(row.description) || asStr(row.label) || asStr(row.category) || 'Additional hardware',
+    qty: asNum(row.qty),
+    uom: asStr(row.uom),
+    price: extractUnitDisplayPrice(row) ?? extractLineItemPrice(row),
+  }));
+}

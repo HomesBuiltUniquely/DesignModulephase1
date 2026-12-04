@@ -55,6 +55,7 @@ const GRANULAR_CATEGORIES: GranularCategory[] = [
       (asNum(o.consHardwarePrice) ??
         asNum(o.hardwarePrice) ??
         asNum(o.additionalHWPrice) ??
+        asNum(o.addHardwarePrice) ??
         asNum(o.additionalHardwarePrice) ??
         0),
   },

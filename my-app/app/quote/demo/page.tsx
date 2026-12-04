@@ -19,6 +19,7 @@ const DEMO_ROOMS: QuoteRoom[] = [
     skirtingsPrice: 12000,
     worktopsPrice: 0,
     additionalHWPrice: 13000,
+    hardwaresList: [],
     roomRev: '1',
     matlInfo:
       'Core: BWP plywood\nFinish: SF 2109 (High Gloss)\nHardware: Hettich soft-close\nEdge band: 2mm PVC matching laminate',
@@ -86,6 +87,7 @@ const DEMO_ROOMS: QuoteRoom[] = [
     skirtingsPrice: 15000,
     worktopsPrice: 42000,
     additionalHWPrice: 18000,
+    hardwaresList: [],
     roomRev: '1',
     matlInfo:
       'Core: BWR plywood (wet area)\nFinish: SF 1847 (Matte)\nHardware: Hafele tandem + soft-close\nCountertop: Quartz — Statuario White',
@@ -146,6 +148,7 @@ const DEMO_ROOMS: QuoteRoom[] = [
     skirtingsPrice: 8000,
     worktopsPrice: 0,
     additionalHWPrice: 7000,
+    hardwaresList: [],
     roomRev: '1',
     matlInfo:
       'Core: MR plywood\nFinish: SF 2109 + SF 1847 combo\nHardware: Hettich sliding + soft-close hinges\nMirror: 5mm clear with safety backing',

@@ -952,7 +952,16 @@ function mergeQuoteOptionRow(summary: Record<string, unknown>, detail: Record<st
     accessoriesPrice: preferGrossPrice(summary.accessoriesPrice, detail.accessoriesPrice),
     consHardwarePrice: preferGrossPrice(summary.consHardwarePrice, detail.consHardwarePrice),
     hardwarePrice: preferGrossPrice(summary.hardwarePrice, detail.hardwarePrice),
-    additionalHWPrice: preferGrossPrice(summary.additionalHWPrice, detail.additionalHWPrice),
+    additionalHWPrice: preferGrossPrice(
+      summary.additionalHWPrice,
+      detail.additionalHWPrice,
+      summary.additionalHardwarePrice,
+      detail.additionalHardwarePrice,
+      summary.addHardwarePrice,
+      detail.addHardwarePrice,
+    ),
+    addHardwarePrice: preferGrossPrice(summary.addHardwarePrice, detail.addHardwarePrice),
+    additionalHardwarePrice: preferGrossPrice(summary.additionalHardwarePrice, detail.additionalHardwarePrice),
     servicesPrice: preferGrossPrice(summary.servicesPrice, detail.servicesPrice),
     appliancesPrice: preferGrossPrice(summary.appliancesPrice, detail.appliancesPrice),
     skirtingsPrice: preferGrossPrice(summary.skirtingsPrice, detail.skirtingsPrice),
@@ -972,6 +981,10 @@ function mergeQuoteOptionRow(summary: Record<string, unknown>, detail: Record<st
     worktops: mergeQuoteLineItemArrays(
       Array.isArray(summary.worktops) ? summary.worktops : [],
       Array.isArray(detail.worktops) ? detail.worktops : [],
+    ),
+    hardwares: mergeQuoteLineItemArrays(
+      Array.isArray(summary.hardwares) ? summary.hardwares : [],
+      Array.isArray(detail.hardwares) ? detail.hardwares : [],
     ),
   };
 }
@@ -1009,6 +1022,7 @@ const CATEGORY_PRICE_KEYS = [
   "hardwarePrice",
   "additionalHWPrice",
   "additionalHardwarePrice",
+  "addHardwarePrice",
   "appliancesPrice",
   "decorPrice",
   "unitsPrice",
