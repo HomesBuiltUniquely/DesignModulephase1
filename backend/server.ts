@@ -11169,7 +11169,29 @@ function roomCategoryGrossPrice(room: Record<string, unknown>, category: "woodwo
     );
   }
   if (category === "accessories") return parseFiniteNumber(room.accessoriesPrice) ?? 0;
-  return parseFiniteNumber(room.servicesPrice) ?? 0;
+  return Math.max(0, (parseFiniteNumber(room.servicesPrice) ?? 0) - designConsultationFeeOnRoom(room));
+}
+
+function designConsultationFeeOnRoom(room: Record<string, unknown>): number {
+  const rows = room.services;
+  if (!Array.isArray(rows)) return 0;
+  let sum = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    const text = ["category", "description", "label", "name", "serviceName", "itemName", "title"]
+      .map((key) => String(rec[key] ?? ""))
+      .join(" ")
+      .toLowerCase();
+    if (!/design\s*consultation/.test(text) && !(/consultation/.test(text) && /\bfee\b/.test(text))) continue;
+    const n =
+      parseFiniteNumber(rec.price) ??
+      parseFiniteNumber(rec.totalPrice) ??
+      parseFiniteNumber(rec.amount) ??
+      0;
+    if (n > 0) sum += n;
+  }
+  return sum;
 }
 
 function sumRoomsCategoryPrice(rooms: unknown, category: "woodwork" | "accessories" | "services"): number {

@@ -49,7 +49,7 @@ import {
     type QuoteCategoryDiscountSavePayload,
 } from '@/app/quote/QuoteDiscountDetails';
 import { applyDiscountMetaToLocalPayload } from '@/app/quote/applyQuoteDiscountLocally';
-import { extractUnitDisplayPrice, mapAdditionalHardwareLines, resolveAdditionalHardwarePrice } from '@/app/quote/quoteLineItems';
+import { designConsultationFeeTotal, extractUnitDisplayPrice, isDesignConsultationFeeLine, mapAdditionalHardwareLines, resolveAdditionalHardwarePrice, servicesPriceWithoutConsultationFee } from '@/app/quote/quoteLineItems';
 import { createProlanceProjectViaApi } from '@/app/lib/prolanceApiCreateProject';
 import { extractQuoteIdFromBody, runProlanceGetQuoteApiFlow } from '@/app/lib/prolanceApiGetQuote';
 import {
@@ -596,7 +596,7 @@ export default function ProjectDetailPage() {
                       const o = item as Record<string, unknown>;
                       const appliancesPrice = extractNumber(o.appliancesPrice);
                       const worktopsPrice = extractNumber(o.worktopsPrice);
-                      const servicesPrice = extractNumber(o.servicesPrice);
+                      const servicesPrice = servicesPriceWithoutConsultationFee(o) || null;
                       const unitsPrice = extractNumber(o.unitsPrice ?? o.woodWorkPrice);
                       const units = Array.isArray(o.units) ? (o.units as Record<string, unknown>[]) : [];
                       const lofts = Array.isArray(o.lofts) ? (o.lofts as Record<string, unknown>[]) : [];
@@ -605,7 +605,10 @@ export default function ProjectDetailPage() {
                       const appliances = Array.isArray(o.appliances) ? (o.appliances as Record<string, unknown>[]) : [];
                       const hardwares = Array.isArray(o.hardwares) ? (o.hardwares as Record<string, unknown>[]) : [];
                       const decors = Array.isArray(o.decors) ? (o.decors as Record<string, unknown>[]) : [];
-                      const services = Array.isArray(o.services) ? (o.services as Record<string, unknown>[]) : [];
+                      const consultationFee = designConsultationFeeTotal(o.services);
+                      const services = (Array.isArray(o.services) ? (o.services as Record<string, unknown>[]) : []).filter(
+                          (row) => !isDesignConsultationFeeLine(row),
+                      );
                       const sumPrice = (arr: Record<string, unknown>[]) =>
                           arr.reduce((sum, item) => sum + (extractUnitDisplayPrice(item) || 0), 0);
                       const detailedRoomTotal = [
@@ -641,11 +644,17 @@ export default function ProjectDetailPage() {
                           roomID: extractNumber(o.roomID ?? o.roomId),
                           roomName: extractString(o.roomName) || '-',
                           optionName: extractString(o.optionName ?? o.roomType) || '-',
-                          totalPrice:
-                              explicitNetTotal ??
-                              extractNumber(o.totalPrice) ??
-                              (detailedRoomTotal > 0 ? Math.round(detailedRoomTotal) : null) ??
-                              (directRoomBucketTotal > 0 ? Math.round(directRoomBucketTotal) : null),
+                          totalPrice: (() => {
+                              const raw =
+                                  explicitNetTotal ??
+                                  extractNumber(o.totalPrice) ??
+                                  (detailedRoomTotal > 0 ? Math.round(detailedRoomTotal) : null) ??
+                                  (directRoomBucketTotal > 0 ? Math.round(directRoomBucketTotal) : null);
+                              if (raw == null) return null;
+                              const alreadyExcluded =
+                                  explicitNetTotal == null && extractNumber(o.totalPrice) == null;
+                              return alreadyExcluded ? raw : Math.max(0, raw - consultationFee);
+                          })(),
                           totalPriceOld:
                               extractNumber(o.totalPriceOld ?? o.unitsPrice ?? o.woodWorkPrice),
                           unitsPrice,
@@ -834,7 +843,7 @@ export default function ProjectDetailPage() {
 
         const totals = {
             interiorProjectAmount: interiorProjectAmountRaw,
-            designAndManagementFees: pick('designAndManagementFees', 'designFee', 'managementFee', 'servicesPrice'),
+            designAndManagementFees: pick('designAndManagementFees', 'designFee', 'managementFee'),
             discount: effectiveDiscount,
             discountBreakdown,
             totalPayableAmount: totalPayableAmountRaw,

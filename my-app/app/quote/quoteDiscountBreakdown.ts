@@ -1,3 +1,5 @@
+import { designConsultationFeeTotal, isDesignConsultationFeeLine, servicesPriceWithoutConsultationFee } from './quoteLineItems';
+
 export type QuoteDiscountBreakdownRow = {
   key: string;
   label: string;
@@ -60,7 +62,7 @@ const GRANULAR_CATEGORIES: GranularCategory[] = [
     quotePriceKeys: ['servicesPrice'],
     quoteDiscountKeys: ['servicesDiscount'],
     quoteFactorKeys: ['servicesFactor'],
-    roomPrice: (o) => asNum(o.servicesPrice) ?? 0,
+    roomPrice: (o) => servicesPriceWithoutConsultationFee(o),
   },
 ];
 
@@ -218,10 +220,12 @@ function sumLineItemPrices(rooms: unknown[], arrayKey: string): number | null {
     if (!Array.isArray(list)) continue;
     for (const row of list) {
       if (!row || typeof row !== 'object') continue;
+      const rec = row as Record<string, unknown>;
+      if (arrayKey === 'services' && isDesignConsultationFeeLine(rec)) continue;
       const n =
-        asNum((row as Record<string, unknown>).price) ??
-        asNum((row as Record<string, unknown>).totalPrice) ??
-        asNum((row as Record<string, unknown>).amount);
+        asNum(rec.price) ??
+        asNum(rec.totalPrice) ??
+        asNum(rec.amount);
       if (n != null && n > 0) {
         sum += n;
         found = true;
@@ -251,7 +255,19 @@ function resolvePrice(
   lineItemArrayKey?: string,
 ): number | null {
   const quotePrice = pickFrom(quoteObj, quotePriceKeys);
-  const fromQuote = quotePrice != null && quotePrice > 0 ? quotePrice : null;
+  let fromQuote = quotePrice != null && quotePrice > 0 ? quotePrice : null;
+  if (fromQuote != null && quotePriceKeys.includes('servicesPrice')) {
+    let fee = designConsultationFeeTotal(quoteObj.services);
+    for (const rooms of roomSets) {
+      let setFee = 0;
+      for (const item of rooms) {
+        if (!item || typeof item !== 'object') continue;
+        setFee += designConsultationFeeTotal((item as Record<string, unknown>).services);
+      }
+      if (setFee > fee) fee = setFee;
+    }
+    fromQuote = Math.max(0, fromQuote - fee);
+  }
 
   const fromRooms: Array<number | null> = [];
   for (const rooms of roomSets) {

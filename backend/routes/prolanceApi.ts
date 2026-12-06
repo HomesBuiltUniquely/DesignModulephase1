@@ -840,6 +840,23 @@ function parseFiniteNum(v: unknown): number | null {
   return null;
 }
 
+function consultationFeeOnServices(rows: unknown): number {
+  if (!Array.isArray(rows)) return 0;
+  let sum = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const rec = row as Record<string, unknown>;
+    const text = ["category", "description", "label", "name", "serviceName", "itemName", "title"]
+      .map((key) => String(rec[key] ?? ""))
+      .join(" ")
+      .toLowerCase();
+    if (!/design\s*consultation/.test(text) && !(/consultation/.test(text) && /\bfee\b/.test(text))) continue;
+    const n = parseFiniteNum(rec.price) ?? parseFiniteNum(rec.totalPrice) ?? parseFiniteNum(rec.amount) ?? 0;
+    if (n > 0) sum += n;
+  }
+  return sum;
+}
+
 function asQuoteRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
@@ -1848,7 +1865,9 @@ function firstQuoteOptionRows(
 
 function optionLineTotal(option: Record<string, unknown>): number | null {
   const direct = parseFiniteNum(option.totalPrice) ?? parseFiniteNum(option.totalPriceOld);
-  if (direct != null && direct > 0) return direct;
+  if (direct != null && direct > 0) {
+    return Math.max(0, direct - consultationFeeOnServices(option.services));
+  }
   const rooms = Array.isArray(option.rooms) ? option.rooms : [];
   let nested = 0;
   let found = false;
@@ -1893,7 +1912,7 @@ function hubPayableDiscountForQuote(
     {
       hubKey: "services",
       prolanceKeys: ["servicesDiscount"],
-      price: (o) => parseFiniteNum(o.servicesPrice) ?? 0,
+      price: (o) => Math.max(0, (parseFiniteNum(o.servicesPrice) ?? 0) - consultationFeeOnServices(o.services)),
     },
   ];
   let computed = 0;

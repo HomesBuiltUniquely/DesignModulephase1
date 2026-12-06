@@ -38,6 +38,31 @@ function asObj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
+/** Prolance service row that must not be added to the quote or its total. */
+export function isDesignConsultationFeeLine(o: Record<string, unknown>): boolean {
+  const text = [o.category, o.description, o.label, o.name, o.serviceName, o.itemName, o.title]
+    .map(asStr)
+    .join(' ')
+    .toLowerCase();
+  if (!text.trim()) return false;
+  return /design\s*consultation/.test(text) || (/consultation/.test(text) && /\bfee\b/.test(text));
+}
+
+export function designConsultationFeeTotal(rows: unknown): number {
+  if (!Array.isArray(rows)) return 0;
+  return rows.reduce((sum, item) => {
+    const o = asObj(item);
+    if (!isDesignConsultationFeeLine(o)) return sum;
+    return sum + (asNum(o.price) ?? asNum(o.totalPrice) ?? asNum(o.amount) ?? 0);
+  }, 0);
+}
+
+export function servicesPriceWithoutConsultationFee(source: Record<string, unknown> | null | undefined): number {
+  if (!source) return 0;
+  const base = asNum(source.servicesPrice) ?? 0;
+  return Math.max(0, base - designConsultationFeeTotal(source.services));
+}
+
 function asStr(v: unknown): string {
   if (typeof v === 'string' && v.trim()) return v.trim();
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);

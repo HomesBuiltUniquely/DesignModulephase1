@@ -15,7 +15,7 @@ import {
   type QuoteDiscountBreakdownRow,
 } from '@/app/quote/quoteDiscountBreakdown';
 import type { QuoteRoom } from '@/app/quote/quoteTypes';
-import { extractLineItemPrice, extractUnitDisplayPrice, mapAdditionalHardwareLines, mergeQuoteLineItemArrays, resolveAdditionalHardwarePrice } from '@/app/quote/quoteLineItems';
+import { designConsultationFeeTotal, extractUnitDisplayPrice, isDesignConsultationFeeLine, mapAdditionalHardwareLines, mergeQuoteLineItemArrays, resolveAdditionalHardwarePrice, servicesPriceWithoutConsultationFee } from '@/app/quote/quoteLineItems';
 import { applyDiscountMetaToLocalPayload } from '@/app/quote/applyQuoteDiscountLocally';
 import {
   discountMetaFromLatestVersionHint,
@@ -219,20 +219,25 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
       const servicesRaw = mergeQuoteLineItemArrays(
         Array.isArray(r.services) ? (r.services as unknown[]) : [],
         Array.isArray(d.services) ? (d.services as unknown[]) : [],
-      );
+      ).filter((row) => !isDesignConsultationFeeLine(row));
       return {
         key,
         roomName: displayQuoteSpaceName(asStr(r.roomName), asStr(r.optionName ?? r.roomType)),
         optionName: asStr(r.optionName ?? r.roomType),
-        totalPrice: asNum(r.totalPrice),
+        totalPrice: (() => {
+          const base = asNum(r.totalPrice) ?? asNum(d.totalPrice);
+          if (base == null) return null;
+          const fee = Math.max(designConsultationFeeTotal(r.services), designConsultationFeeTotal(d.services));
+          return Math.max(0, base - fee);
+        })(),
         totalPriceOld: asNum(r.totalPriceOld ?? r.unitsPrice ?? r.woodWorkPrice),
         unitsPrice: asNum(r.unitsPrice ?? r.woodWorkPrice),
         loftsPrice: asNum(r.loftsPrice) ?? asNum(d.loftsPrice),
         servicesPrice: (() => {
-          const a = asNum(r.servicesPrice);
-          const b = asNum(d.servicesPrice);
-          if (a != null && a > 0 && b != null && b > 0) return Math.max(a, b);
-          return (a != null && a > 0 ? a : b) ?? a ?? b;
+          const a = servicesPriceWithoutConsultationFee(r);
+          const b = servicesPriceWithoutConsultationFee(d);
+          if (a > 0 && b > 0) return Math.max(a, b);
+          return a > 0 ? a : b > 0 ? b : null;
         })(),
         appliancesPrice: asNum(r.appliancesPrice) ?? asNum(d.appliancesPrice),
         skirtingsPrice: asNum(r.skirtingsPrice) ?? asNum(d.skirtingsPrice),
