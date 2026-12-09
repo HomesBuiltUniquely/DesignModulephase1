@@ -259,7 +259,9 @@ const pool = mysql.createPool({
   password: process.env.DB_PASSWORD || "Hubinterior2019",
   database: process.env.DB_NAME || "DesignMod",
   port: Number(process.env.DB_PORT || 3306),
-  connectionLimit: 10,
+  connectionLimit: 20,
+  maxIdle: 10,
+  idleTimeout: 60_000,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
   connectTimeout: 60000,
@@ -20260,7 +20262,7 @@ function toBranchCode(raw?: string | null): string {
 }
 
 /** One full admin scan at a time. Overlapping scans hold every DB connection and the API stops answering. */
-const FULL_LEAD_QUEUE_CACHE_MS = 20_000;
+const FULL_LEAD_QUEUE_CACHE_MS = 120_000;
 let fullLeadQueueCache: { at: number; list: any[] } | null = null;
 let fullLeadQueueSlot: {
   promise: Promise<any[]>;
@@ -20433,51 +20435,9 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
               l.prolance_quote_id as prolanceQuoteId,
               l.assigned_designer_id,
               l.assigned_project_manager_id,
-              COALESCE(u.name, 
-                NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(
-                  CASE WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}' ELSE l.payload END,
-                  '$.formData.designer_name'
-                ))), ''),
-                NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(
-                  CASE WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}' ELSE l.payload END,
-                  '$.designer_name'
-                ))), ''),
-                NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(
-                  CASE WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}' ELSE l.payload END,
-                  '$.designerName'
-                ))), '')
-              ) as designerName,
+              u.name as userDesignerName,
               COALESCE(NULLIF(TRIM(u.branch), ''), NULLIF(TRIM(dm.branch), '')) AS designerBranchRaw,
               pm.name as projectManagerName,
-              JSON_UNQUOTE(
-                JSON_EXTRACT(
-                  CASE
-                    WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}'
-                    ELSE l.payload
-                  END,
-                  '$.sales_closure_finance_approved'
-                )
-              ) AS financeApprovedRaw,
-              NULLIF(TRIM(COALESCE(
-                JSON_UNQUOTE(
-                  JSON_EXTRACT(
-                    CASE
-                      WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}'
-                      ELSE l.payload
-                    END,
-                    '$.experience_center'
-                  )
-                ),
-                JSON_UNQUOTE(
-                  JSON_EXTRACT(
-                    CASE
-                      WHEN l.payload IS NULL OR TRIM(l.payload) = '' OR JSON_VALID(l.payload) = 0 THEN '{}'
-                      ELSE l.payload
-                    END,
-                    '$.form.experience_center'
-                  )
-                )
-              )), '') AS experienceCenter,
               l.payload AS leadPayloadRaw
        FROM leads l
        LEFT JOIN users u ON u.id = l.assigned_designer_id
@@ -20491,21 +20451,43 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     const baseList = (rows as any[])
       .map((r) => {
         payloadByLeadId.set(r.id, r.leadPayloadRaw);
-        const intake = extractLeadIntakeViewFromPayload(r.leadPayloadRaw);
-        const { leadPayloadRaw: _omitPayload, designerBranchRaw, ...rest } = r;
+        const payloadRoot = parseLeadPayloadObject(r.leadPayloadRaw);
+        const formData =
+          payloadRoot.formData && typeof payloadRoot.formData === "object"
+            ? (payloadRoot.formData as Record<string, unknown>)
+            : {};
+        const form =
+          payloadRoot.form && typeof payloadRoot.form === "object"
+            ? (payloadRoot.form as Record<string, unknown>)
+            : {};
+        const intake = extractLeadIntakeViewFromPayload(payloadRoot);
+        const designerNameFromPayload = pickTrimmedString(
+          formData.designer_name,
+          payloadRoot.designer_name,
+          payloadRoot.designerName,
+        );
+        const experienceCenter =
+          pickTrimmedString(payloadRoot.experience_center, form.experience_center) || null;
+        const financeRaw = payloadRoot.sales_closure_finance_approved;
+        const financeApprovedRaw =
+          financeRaw == null || financeRaw === ""
+            ? null
+            : String(financeRaw);
+        const { leadPayloadRaw: _omitPayload, designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
         const desBranch = toBranchCode(designerBranchRaw) || null;
-        const fallbackBranch = toBranchCode(r.experienceCenter) || null;
+        const fallbackBranch = toBranchCode(experienceCenter) || null;
         const projectBranch = (r.assigned_designer_id ? desBranch : (desBranch || fallbackBranch)) || null;
         return {
           ...rest,
+          financeApprovedRaw,
           isOnHold: !!r.isOnHold,
-          designerName: r.designerName ?? null,
+          designerName: r.userDesignerName || designerNameFromPayload || null,
           designerBranch: desBranch,
           fallbackBranch,
           projectBranch,
           branch: projectBranch,
           projectManagerName: r.projectManagerName ?? null,
-          experienceCenter: r.experienceCenter ?? null,
+          experienceCenter,
           appointmentDate: intake.appointmentDate,
           appointmentSlot: intake.appointmentSlot,
           scheduledMeetingDate: intake.scheduledMeetingDate,
