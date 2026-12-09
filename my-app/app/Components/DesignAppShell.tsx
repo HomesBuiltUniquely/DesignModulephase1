@@ -21,7 +21,15 @@ import {
 } from "./DashboardQueueCache";
 import { SideDashboard, SideDashboardStatus } from "../Enums/Enums";
 
-const BARE_PREFIXES = ["/login", "/auth", "/quote", "/MeetingWiz", "/mail-templates", "/newEmail", "/receipt"];
+const BARE_PREFIXES = [
+  "/login",
+  "/auth",
+  "/quote",
+  "/MeetingWiz",
+  "/mail-templates",
+  "/newEmail",
+  "/receipt",
+];
 
 function isBarePath(pathname: string) {
   return BARE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
@@ -49,6 +57,7 @@ const HEADER_PAGES: Record<string, string> = {
   "/profile/inspiration": "Portfolio projects",
   "/change-password": "Change Password",
   "/personal-appointments": "Personal Appointments",
+  "/booking-token": "Booking Token",
   "/admin": "Admin Panel",
   "/admin/manage-users": "Manage Design Roles",
   "/admin/create-admin": "Create Admin",

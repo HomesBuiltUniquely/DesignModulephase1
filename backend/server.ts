@@ -29,6 +29,8 @@ import {
   mergeCrmVisibleVersionNumbers,
 } from "./routes/prolanceApi";
 import { registerCrmHubBookingRoutes, notifyHubFinanceReview, getHubBookingSyncForLead, buildFinance10pQueueList, buildCrmSalesClosureQueueRows, buildCrmSalesClosureLeadDetail, leadHasDqc1Approval, isCrmBookingFinanceApproved } from "./routes/crmHubBookingRoutes";
+import { registerCrmEmbedHandoffRoutes } from "./routes/crmEmbedHandoff";
+import { registerCrmBookingTokenViewRoutes } from "./routes/crmBookingTokenView";
 import { readCrmFinanceHandlingMode } from "./routes/crmEasebuzzAutoFinance";
 import { registerDesignPaymentRoutes } from "./routes/designPaymentRoutes";
 import {
@@ -24225,6 +24227,9 @@ app.post("/api/leads/:id/cancel", acceptStatusNoteFiles, async (req: Request, re
     res.status(500).json({ message: "Failed to cancel project" });
   }
 });
+
+registerCrmEmbedHandoffRoutes(app, { getUserFromSession });
+registerCrmBookingTokenViewRoutes(app, { getUserFromSession });
 
 registerCrmHubBookingRoutes(app, {
   pool,
