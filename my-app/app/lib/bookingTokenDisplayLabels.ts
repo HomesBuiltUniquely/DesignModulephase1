@@ -21,9 +21,10 @@ export function normalizeCrmBookingStatus(status: unknown): CrmBookingDisplaySta
 /** CRM `bookingTokenDealToDealRow` tokenStatus normalization. */
 export type CrmTokenDisplayStatus = "pending" | "issued" | "minting";
 
-export function normalizeCrmTokenStatus(
-  deal: Pick<BookingTokenDealRow, "tokenStatus" | "paymentKind">,
-): CrmTokenDisplayStatus {
+export function normalizeCrmTokenStatus(deal: {
+  tokenStatus?: unknown;
+  paymentKind?: unknown;
+}): CrmTokenDisplayStatus {
   const c = String(deal.tokenStatus ?? "")
     .trim()
     .toLowerCase();

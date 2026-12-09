@@ -191,7 +191,7 @@ export function needsClientPagination(dateFilter: BookingDateFilter, dealsFilter
   );
 }
 
-type DateFilterableDeal = {
+export type DateFilterableDeal = {
   createdAt?: string;
   submittedAt?: string;
   bookingDate?: string;

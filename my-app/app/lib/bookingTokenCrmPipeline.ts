@@ -1,5 +1,6 @@
 import {
   type BookingDateFilter,
+  type DateFilterableDeal,
   type DealsFilter,
   type ListingTab,
   type TeamRosterUser,
@@ -25,7 +26,7 @@ export const EMPTY_DEALS_FILTER_STATE: DealsFilterState = {
   salesExecutiveName: "",
 };
 
-export type BookingTokenDealRow = {
+export type BookingTokenDealRow = DateFilterableDeal & {
   id: string;
   listingType?: string;
   bookingStatus?: string;
@@ -36,6 +37,8 @@ export type BookingTokenDealRow = {
   tokenAmount?: number;
   bookingAmount?: number;
   quoteAmount?: number;
+  tokenStatus?: string;
+  paymentKind?: string;
   totalAmountReceived?: number;
   preBookingAmount?: number;
   bufferApplied?: boolean;
@@ -328,4 +331,4 @@ export function computeListingTabCounts(rows: BookingTokenDealRow[]): ListingTab
   return counts;
 }
 
-export { BULK_FETCH_SIZE };
+export { BULK_FETCH_SIZE, filterDealsByDateFilter };
