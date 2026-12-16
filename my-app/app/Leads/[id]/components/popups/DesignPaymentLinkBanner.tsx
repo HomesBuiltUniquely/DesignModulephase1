@@ -149,10 +149,11 @@ export default function DesignPaymentLinkBanner({
     return h;
   }, [sessionId]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (syncGateway = false) => {
     if (!sessionId || !allowOnline) return;
     try {
-      const res = await fetch(`${apiBase}/api/design-payment/cases/${leadId}/payment-links/active`, {
+      const qs = syncGateway ? '?sync=1' : '';
+      const res = await fetch(`${apiBase}/api/design-payment/cases/${leadId}/payment-links/active${qs}`, {
         headers: headers(),
         cache: 'no-store',
       });
@@ -171,15 +172,15 @@ export default function DesignPaymentLinkBanner({
   }, [allowOnline, apiBase, headers, leadId, sessionId]);
 
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load]);
 
   useEffect(() => {
     const onVis = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible') void load(true);
     };
     document.addEventListener('visibilitychange', onVis);
-    const t = setInterval(() => void load(), 60_000);
+    const t = setInterval(() => void load(false), 60_000);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       clearInterval(t);

@@ -24,6 +24,7 @@ import {
 } from "../floorPlans";
 import {
   applyCrmMeetingFeedback,
+  isCrmDrrLabelText,
   MeetingActionError,
 } from "../leadMeetings";
 
@@ -845,8 +846,12 @@ async function upsertCrmDesignLead(
   const assignedDesignerId = designerName ? await resolveDesignerId(pool, designerName) : null;
 
   if (existingId) {
-    const [rows] = await pool.query(`SELECT payload FROM leads WHERE id = ? LIMIT 1`, [existingId]);
-    const prev = parseLeadPayload((rows as { payload: unknown }[])[0]?.payload);
+    const [rows] = await pool.query(
+      `SELECT payload, project_stage AS projectStage FROM leads WHERE id = ? LIMIT 1`,
+      [existingId],
+    );
+    const existingRow = (rows as { payload: unknown; projectStage?: string }[])[0];
+    const prev = parseLeadPayload(existingRow?.payload);
     const prevFetched =
       prev.fetchedData && typeof prev.fetchedData === "object"
         ? (prev.fetchedData as Record<string, unknown>)
@@ -931,26 +936,78 @@ async function upsertCrmDesignLead(
     };
     // Hub re-sync of an active booking must revive a wrongly Cancelled canonical lead
     // (duplicate cleanup used to hide Pre 10% while Meeting Management still showed the slot).
+    // Also restore Pre 10% when CRM rebooks a non-DRR Pre 10 visit and the lead never had a
+    // successful Pre 10 CRM meeting — otherwise Meeting Management shows the slot while the
+    // Pre 10% dashboard hides the lead (e.g. Rahul / 100282 after bogus milestone advance).
+    const hubMeetingType = pickStr(
+      body.meetingType,
+      body.meeting_type,
+      (body.connection as Record<string, unknown> | undefined)?.meetingType as string | undefined,
+      payloadToPersist.meetingType as string | undefined,
+    );
+    const hubIsDrr = isCrmDrrLabelText(hubMeetingType);
+    const currentStage = String(existingRow?.projectStage || "").trim();
+    const stageLooksPre10 =
+      !currentStage ||
+      /^cancelled$/i.test(currentStage) ||
+      currentStage === "Inactive" ||
+      ["SUBMITTED", "PAYMENT_PENDING", "D1_ACTIVATED", "CONDITIONAL_D1", "Pre 10%"].includes(
+        currentStage,
+      );
+    let restorePre10 = false;
+    if (!hubIsDrr && !stageLooksPre10) {
+      const [doneRows] = await pool.query(
+        `SELECT id FROM lead_meetings
+          WHERE lead_id = ?
+            AND source = 'crm'
+            AND progress = 'completed'
+            AND COALESCE(is_drr_revisit, 0) = 0
+          LIMIT 1`,
+        [existingId],
+      );
+      restorePre10 = (doneRows as { id: number }[]).length === 0;
+    }
     await pool.query(
       `UPDATE leads SET project_name = ?, contact_no = COALESCE(?, contact_no), client_email = COALESCE(?, client_email),
        payload = ?, assigned_designer_id = COALESCE(?, assigned_designer_id),
        project_stage = CASE
          WHEN LOWER(TRIM(COALESCE(project_stage, ''))) = 'cancelled' THEN 'Pre 10%'
+         WHEN ? = 1 THEN 'Pre 10%'
          ELSE project_stage
        END,
        update_at = ?
        WHERE id = ?`,
-      [projectName, contactNo, clientEmail, JSON.stringify(merged), assignedDesignerId, now, existingId],
+      [
+        projectName,
+        contactNo,
+        clientEmail,
+        JSON.stringify(merged),
+        assignedDesignerId,
+        restorePre10 ? 1 : 0,
+        now,
+        existingId,
+      ],
     );
+    if (restorePre10) {
+      // getPhaseBucket prefers milestones — wipe the bogus advance that hid this lead from Pre 10%.
+      await pool.query(`DELETE FROM lead_task_completions WHERE lead_id = ?`, [existingId]);
+    }
     await addLeadHistoryEvent(existingId, {
       id: `crm-hub-upsert-${Date.now()}`,
       type: "note",
       taskName: "CRM Hub intake",
       milestoneName: "Pre 10%",
       timestamp: now.toISOString(),
-      description: "Lead updated from CRM Booking & Token",
+      description: restorePre10
+        ? "Lead updated from CRM Booking & Token (restored Pre 10% for active CRM booking)"
+        : "Lead updated from CRM Booking & Token",
       user: { name: "CRM Hub" },
-      details: { kind: "crm_hub_upsert", crmLeadType: leadType, crmLeadId: leadIdNum },
+      details: {
+        kind: "crm_hub_upsert",
+        crmLeadType: leadType,
+        crmLeadId: leadIdNum,
+        restoredPre10: restorePre10,
+      },
     });
     await cancelDuplicateCrmLeads(pool, {
       keepLeadId: existingId,
