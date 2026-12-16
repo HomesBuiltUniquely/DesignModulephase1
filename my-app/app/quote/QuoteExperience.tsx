@@ -308,10 +308,16 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
   const quoteGross =
     categoryGross > sumRoomTotals + Math.max(500, sumRoomTotals * 0.02) ? categoryGross : sumRoomTotals;
 
+  const hasExplicitFeeTotals =
+    pickedFeesExplicit != null && pickedPayable != null && pickedInterior != null;
+
   let interiorProjectAmount: number | null;
   let totalPayableAmount: number | null;
 
-  if (rooms.length > 0 && quoteGross > 0) {
+  if (hasExplicitFeeTotals) {
+    interiorProjectAmount = pickedInterior;
+    totalPayableAmount = pickedPayable;
+  } else if (rooms.length > 0 && quoteGross > 0) {
     interiorProjectAmount = quoteGross;
     const tolerance = Math.max(500, quoteGross * 0.02);
     const apiPayable = pickedPayable;
@@ -358,8 +364,9 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
         : pickedPayable ?? pickedTotalPrice ?? (sumRoomTotals > 0 ? sumRoomTotals : null);
   }
 
-  const designAndManagementFees =
-    totalPayableAmount != null && interiorProjectAmount != null
+  const designAndManagementFees = hasExplicitFeeTotals
+    ? pickedFeesExplicit
+    : totalPayableAmount != null && interiorProjectAmount != null
       ? totalPayableAmount - interiorProjectAmount + disc
       : pickedFeesExplicit;
 
