@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { SideDashboard, SideDashboardStatus } from "../Enums/Enums";
 import { canShowIncentivesNav } from "./IncentivesNavLink";
 import { canShowMeetingManagement } from "./MeetingManagementView";
+import { canShowBookingTokenNav } from "./BookingTokenView";
 import { useWorkspaceFilters } from "./WorkspaceFilters";
 
 type NavLink = { href: string; label: string };
@@ -203,6 +204,7 @@ export default function DesignSidebar({
     "designer",
   ].includes(normalized);
   const showMeetings = canShowMeetingManagement(normalized);
+  const showBookingToken = canShowBookingTokenNav(normalized);
 
   const choosePhase = (next: string) => {
     setPhase(next);
@@ -366,6 +368,18 @@ export default function DesignSidebar({
               </svg>
             </Icon>
             <span className={open ? "truncate" : "sr-only"}>Meeting Management</span>
+          </Link>
+        ) : null}
+
+        {showBookingToken ? (
+          <Link href="/booking-token" className={rowClass(pathname === "/booking-token")} title="Booking Token">
+            <Icon>
+              <svg {...iconProps}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 9h6M9 13h4" />
+              </svg>
+            </Icon>
+            <span className={open ? "truncate" : "sr-only"}>Booking Token</span>
           </Link>
         ) : null}
 

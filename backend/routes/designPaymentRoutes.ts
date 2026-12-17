@@ -1,8 +1,9 @@
 /**
  * Design Module payment links (DESIGN_10 / DESIGN_40).
  * Links are created here with EASEBUZZ_KEY/SALT.
- * Success/fail comes from CRM forwarding the merchant webhook (txn prefix DES10/DES40).
- * Backup: Design retrieve on active-link GET + ~20s cron — does not wait for a CRM refresh.
+ * Success/fail comes from the Easebuzz webhook (txn prefix DES10/DES40).
+ * There is no background poll. The payment screen reads the row the webhook wrote,
+ * and asks Easebuzz once only when that screen is opened with ?sync=1.
  */
 import { randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
@@ -1307,24 +1308,9 @@ export function registerDesignPaymentRoutes(app: Express, deps: Deps): void {
     return user;
   };
 
-  void ensureDesignPaymentTables(pool)
-    .then(() => {
-      const requested = Number(envTrim("DESIGN_PAYMENT_RECONCILE_MS") || 3_000) || 3_000;
-      const ms = Math.min(5_000, Math.max(2_000, requested));
-      let reconcileRunning = false;
-      const runReconcile = () => {
-        if (reconcileRunning) return;
-        reconcileRunning = true;
-        void reconcilePending(deps)
-          .catch((err) => console.warn("[design-payment] reconcile", err))
-          .finally(() => {
-            reconcileRunning = false;
-          });
-      };
-      runReconcile();
-      setInterval(runReconcile, ms);
-    })
-    .catch((err) => console.error("[design-payment] ensure tables failed", err));
+  void ensureDesignPaymentTables(pool).catch((err) =>
+    console.error("[design-payment] ensure tables failed", err),
+  );
 
   const webhookHandler = async (req: Request, res: Response) => {
     if (!webhookKeyOk(req)) {
@@ -1823,13 +1809,17 @@ export function registerDesignPaymentRoutes(app: Express, deps: Deps): void {
     const user = await requireEasebuzzAdmin(req, res);
     if (!user) return;
     const leadId = Number(req.params.leadId);
+    // Webhook is the trigger. ?sync=1 is one Easebuzz lookup when a person opens the screen,
+    // so a missed webhook can still be repaired. A plain poll only reads our database.
+    const syncGateway = String(req.query.sync || "") === "1";
     const pending = await findActiveAttempt(pool, leadId);
-    if (pending) {
+    if (pending && syncGateway) {
       await refreshAttemptFromGateway(deps, pending);
     }
     const attempt = await findActiveAttempt(pool, leadId);
     const recentlyPaid = await findRecentlyPaidAttempt(pool, leadId);
-    // Heal stuck milestone / finance AUTO_APPROVED row after online pay (esp. Design 40%).
+    if (syncGateway) {
+    // Heal stuck milestone / finance AUTO_APPROVED row after that one lookup (esp. Design 40%).
     try {
       const healBuckets: Array<"CRM_10" | "DESIGN_10" | "DESIGN_40"> = [];
       if (recentlyPaid) healBuckets.push(normalizeBucket(recentlyPaid.bucket));
@@ -1883,6 +1873,7 @@ export function registerDesignPaymentRoutes(app: Express, deps: Deps): void {
       }
     } catch (healErr) {
       console.warn("[design-payment] post-pay milestone heal failed (non-fatal)", healErr);
+    }
     }
     return res.json({
       success: true,
@@ -2405,17 +2396,4 @@ export function registerDesignPaymentRoutes(app: Express, deps: Deps): void {
 
     return res.json([]);
   });
-}
-
-async function reconcilePending(deps: Deps): Promise<void> {
-  if (!easebuzzConfigured()) return;
-  const [rows] = await deps.pool.query(
-    `SELECT * FROM design_payment_link_attempts
-     WHERE is_active = 1 AND status IN ('PENDING', 'CREATED_NOT_DELIVERED')
-       AND created_at < DATE_SUB(NOW(), INTERVAL 2 SECOND)
-     ORDER BY created_at ASC LIMIT 40`,
-  );
-  for (const attempt of rows as AttemptRow[]) {
-    await refreshAttemptFromGateway(deps, attempt, true);
-  }
 }

@@ -29,6 +29,8 @@ import {
   mergeCrmVisibleVersionNumbers,
 } from "./routes/prolanceApi";
 import { registerCrmHubBookingRoutes, notifyHubFinanceReview, getHubBookingSyncForLead, buildFinance10pQueueList, buildCrmSalesClosureQueueRows, buildCrmSalesClosureLeadDetail, leadHasDqc1Approval, isCrmBookingFinanceApproved } from "./routes/crmHubBookingRoutes";
+import { registerCrmEmbedHandoffRoutes } from "./routes/crmEmbedHandoff";
+import { registerCrmBookingTokenViewRoutes } from "./routes/crmBookingTokenView";
 import { readCrmFinanceHandlingMode } from "./routes/crmEasebuzzAutoFinance";
 import { registerDesignPaymentRoutes } from "./routes/designPaymentRoutes";
 import {
@@ -24226,6 +24228,9 @@ app.post("/api/leads/:id/cancel", acceptStatusNoteFiles, async (req: Request, re
   }
 });
 
+registerCrmEmbedHandoffRoutes(app, { getUserFromSession });
+registerCrmBookingTokenViewRoutes(app, { getUserFromSession });
+
 registerCrmHubBookingRoutes(app, {
   pool,
   getUserFromSession,
@@ -25564,7 +25569,8 @@ app.post("/api/hub/crm-meeting/feedback", async (req: Request, res: Response) =>
 });
 
 /**
- * Design → CRM: save Pre 10% designer feedback locally, then PUT Hub appointment feedback.
+ * Design → CRM: save designer feedback locally, then PUT Hub appointment feedback.
+ * Managers and TDM can submit on Pre 10% CRM meetings. Designers can submit on their own DRR meetings.
  * Does not change meeting progress. Max 50 chars (Design UI rule). One-time only.
  */
 app.post("/api/meetings/:id/feedback-designer", async (req: Request, res: Response) => {
@@ -25575,8 +25581,8 @@ app.post("/api/meetings/:id/feedback-designer", async (req: Request, res: Respon
       .trim()
       .toLowerCase()
       .replace(/^(role_|crm_)/i, "");
-    if (
-      ![
+    const feedbackManager =
+      [
         "design_manager",
         "manager",
         "admin",
@@ -25584,10 +25590,11 @@ app.post("/api/meetings/:id/feedback-designer", async (req: Request, res: Respon
         "superadmin",
         "territorial_design_manager",
         "tdm",
-      ].includes(role)
-    ) {
+      ].includes(role);
+    const feedbackDesignerRole = role === "designer";
+    if (!feedbackManager && !feedbackDesignerRole) {
       return res.status(403).json({
-        message: "Only Design Manager, Super Admin, and TDM can submit designer feedback",
+        message: "Only a designer, Design Manager, Super Admin, or TDM can submit designer feedback",
       });
     }
     const meetingId = Number(req.params.id);
@@ -25609,7 +25616,38 @@ app.post("/api/meetings/:id/feedback-designer", async (req: Request, res: Respon
     const row = await loadMeeting(pool, meetingId);
     if (!row) return res.status(404).json({ message: "Meeting not found" });
     if (row.source !== "crm") {
-      return res.status(400).json({ message: "Designer feedback is only for Pre 10% CRM meetings" });
+      return res.status(400).json({ message: "Designer feedback is only for CRM meetings" });
+    }
+    if (feedbackDesignerRole) {
+      let isDrr = row.isDrrRevisit === true;
+      if (!isDrr) {
+        try {
+          isDrr = await isCrmDrrMeeting(pool, meetingId);
+        } catch {
+          isDrr = false;
+        }
+      }
+      if (!isDrr) {
+        return res.status(403).json({
+          message: "Designers can submit this feedback on Design Refinement Round meetings",
+        });
+      }
+      let ownsMeeting = row.designerId != null && Number(row.designerId) === Number(actingUser.id);
+      if (!ownsMeeting) {
+        const [leadRows] = await pool.query(
+          `SELECT assigned_designer_id AS assignedDesignerId FROM leads WHERE id = ? LIMIT 1`,
+          [row.leadId],
+        );
+        const assignedId = Number(
+          (leadRows as { assignedDesignerId?: number | null }[])[0]?.assignedDesignerId,
+        );
+        ownsMeeting = Number.isFinite(assignedId) && assignedId === Number(actingUser.id);
+      }
+      if (!ownsMeeting) {
+        return res.status(403).json({
+          message: "You can submit DRR feedback only on your own meetings",
+        });
+      }
     }
     if (String(row.feedbackDesigner || "").trim()) {
       return res.status(409).json({
