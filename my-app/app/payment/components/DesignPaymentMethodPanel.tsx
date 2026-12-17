@@ -129,11 +129,12 @@ export default function DesignPaymentMethodPanel({
     return h;
   }, [sessionId]);
 
-  const loadActive = useCallback(async () => {
+  const loadActive = useCallback(async (syncGateway = false) => {
     if (!sessionId || !allowOnline) return;
     try {
+      const qs = syncGateway ? '?sync=1' : '';
       const res = await fetch(
-        `${apiBase}/api/design-payment/cases/${leadId}/payment-links/active`,
+        `${apiBase}/api/design-payment/cases/${leadId}/payment-links/active${qs}`,
         { headers: authHeaders(), cache: 'no-store' },
       );
       const data = await res.json().catch(() => ({}));
@@ -152,16 +153,17 @@ export default function DesignPaymentMethodPanel({
   }, [allowOnline, apiBase, authHeaders, leadId, sessionId]);
 
   useEffect(() => {
-    void loadActive();
+    void loadActive(true);
   }, [loadActive]);
 
   useEffect(() => {
     if (!attempt?.id || String(attempt.status).toUpperCase() === 'PAID') return;
     const onVis = () => {
-      if (document.visibilityState === 'visible') void loadActive();
+      if (document.visibilityState === 'visible') void loadActive(true);
     };
     document.addEventListener('visibilitychange', onVis);
-    const t = setInterval(() => void loadActive(), 2_000);
+    // Reads our database only. Easebuzz is not called on this timer.
+    const t = setInterval(() => void loadActive(false), 10_000);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       clearInterval(t);

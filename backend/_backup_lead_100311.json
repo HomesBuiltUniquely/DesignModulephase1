@@ -1,0 +1,823 @@
+{
+  "lead": {
+    "id": 100311,
+    "pid": "AL-F9MTX8PR7B",
+    "project_name": "test-h",
+    "project_stage": "Pre 10%",
+    "contact_no": "7192029292",
+    "client_email": "h@hubinterior.com",
+    "assigned_designer_id": 99890,
+    "is_on_hold": 0,
+    "resume_at": null,
+    "create_at": "2026-12-02T05:41:13.000Z",
+    "update_at": "2026-12-09T07:16:45.000Z",
+    "payload": "{\"source\":\"external_intake_api\",\"intakePath\":\"crm_booking_token\",\"crmLeadType\":\"addlead\",\"crmLeadId\":2572,\"fetchedData\":{\"externalReferenceId\":\"AL-F9MTX8PR7B\",\"customer_name\":\"test-h\",\"co_no\":\"7192029292\",\"email\":\"h@hubinterior.com\",\"pincode\":\"560001\",\"lead_source\":\"Add Lead\"},\"formData\":{\"customer_name\":\"test-h\",\"co_no\":\"7192029292\",\"email\":\"h@hubinterior.com\",\"status_of_project\":\"Pre 10%\",\"designer_name\":\"test-designer\",\"appointment_date\":\"2026-12-10\",\"appointment_slot\":\"10:00 AM – 11:00 AM\",\"configuration\":\"2 BHK\",\"property_notes\":\"okok\",\"propertyNotes\":\"okok\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"bookingType\":\"APARTMENT\",\"booking_type\":\"APARTMENT\",\"propertyLocation\":\"ok\",\"property_location\":\"ok\",\"floorPlans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floor_plans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"design_manager_name\":\"Bharath\",\"designManagerName\":\"Bharath\",\"sales_executive\":\"Meghana\",\"sales_executive_email\":\"ranjith@hubinteiror.com\",\"schedule_timezone\":\"Asia/Kolkata\",\"meetingType\":\"SHOWROOM_VISIT\",\"meeting_type\":\"SHOWROOM_VISIT\"},\"crmSchedule\":{\"date\":\"2026-12-10\",\"slot\":\"10:00 AM – 11:00 AM\",\"timezone\":\"Asia/Kolkata\",\"slotDetails\":null},\"discovery\":{\"propertyLocation\":\"ok\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"configuration\":\"2 BHK\",\"bookingType\":\"APARTMENT\",\"propertyNotes\":\"okok\"},\"connection\":{\"meetingType\":\"SHOWROOM_VISIT\",\"designerName\":\"test-designer\",\"configurationScope\":{\"propertyName\":\"ok\",\"bookingType\":\"APARTMENT\",\"designStylePreference\":null,\"expectedTimeline\":\"45 Days (Express)\",\"projectUnderstanding\":\"ok\\n---\\nok\",\"familySizeDetails\":\"ok\",\"kitchenLayout\":null,\"materialFinish\":null,\"selectedRoomNames\":[\"Modular Kitchen\",\"Living Room\"],\"selectedRooms\":[{\"roomName\":\"Modular Kitchen\",\"units\":[{\"label\":\"Base Units\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"Base Units\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"kk\"},{\"roomName\":\"Living Room\",\"units\":[{\"label\":\"TV Unit\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"TV Unit\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"mm\"}],\"familyContactName\":null,\"familyContactRelationship\":null,\"familyContactPhone\":null,\"designHandoffNotes\":null,\"salesRiskNotes\":null,\"miscAddOns\":[],\"wfhSetup\":false,\"petFriendly\":false,\"referenceInspiration\":{\"aestheticNotes\":null,\"references\":[]},\"financialGuardrails\":{\"investmentRange\":\"₹6 Lakhs+\",\"sensitivity\":\"Moderate\",\"financing\":\"Self Funded\"},\"internalExecutiveNotes\":{\"personalityType\":null,\"competition\":null,\"executiveSummary\":null,\"internalNotes\":null,\"closureProbability\":null}},\"floorPlans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floor_plans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"},\"floorPlans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floor_plans\":[{\"index\":0,\"filename\":\"HUB_s.jpeg\",\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\"}],\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"meetingType\":\"SHOWROOM_VISIT\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"bookingType\":\"APARTMENT\",\"propertyLocation\":\"ok\",\"rawHubPayload\":{\"leadType\":\"addlead\",\"leadId\":2572,\"leadIdentifier\":\"AL-F9MTX8PR7B\",\"externalLeadId\":\"AL-F9MTX8PR7B\",\"projectName\":\"test-h\",\"contactNo\":\"7192029292\",\"clientEmail\":\"h@hubinterior.com\",\"designerName\":\"test-designer\",\"appointmentDate\":\"2026-12-09\",\"appointmentSlot\":\"5:30 PM – 7:00 PM\",\"scheduleTimezone\":\"Asia/Kolkata\",\"discovery\":{\"propertyLocation\":\"ok\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"configuration\":\"2 BHK\",\"bookingType\":\"APARTMENT\",\"propertyNotes\":\"okok\"},\"connection\":{\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floor_plans\":[{\"public_url\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"meetingType\":\"SHOWROOM_VISIT\",\"designerName\":\"test-designer\",\"configurationScope\":{\"propertyName\":\"ok\",\"bookingType\":\"APARTMENT\",\"designStylePreference\":null,\"expectedTimeline\":\"45 Days (Express)\",\"projectUnderstanding\":\"ok\\n---\\nok\",\"familySizeDetails\":\"ok\",\"kitchenLayout\":null,\"materialFinish\":null,\"selectedRoomNames\":[\"Modular Kitchen\",\"Living Room\"],\"selectedRooms\":[{\"roomName\":\"Modular Kitchen\",\"units\":[{\"label\":\"Base Units\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"Base Units\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"kk\"},{\"roomName\":\"Living Room\",\"units\":[{\"label\":\"TV Unit\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"TV Unit\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"mm\"}],\"familyContactName\":null,\"familyContactRelationship\":null,\"familyContactPhone\":null,\"designHandoffNotes\":null,\"salesRiskNotes\":null,\"miscAddOns\":[],\"wfhSetup\":false,\"petFriendly\":false,\"referenceInspiration\":{\"aestheticNotes\":null,\"references\":[]},\"financialGuardrails\":{\"investmentRange\":\"₹6 Lakhs+\",\"sensitivity\":\"Moderate\",\"financing\":\"Self Funded\"},\"internalExecutiveNotes\":{\"personalityType\":null,\"competition\":null,\"executiveSummary\":null,\"internalNotes\":null,\"closureProbability\":null}}},\"propertyNotes\":\"okok\",\"configuration\":\"2 BHK\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"bookingType\":\"APARTMENT\",\"propertyLocation\":\"ok\",\"meetingType\":\"SHOWROOM_VISIT\",\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floor_plans\":[{\"public_url\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"floorPlans\":[{\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"pincode\":\"560001\",\"leadSource\":\"Add Lead\"},\"sourceProject\":\"crm-inceneration\",\"externalReferenceId\":\"AL-F9MTX8PR7B\",\"receivedAt\":\"2026-12-09T12:45:58.338Z\",\"scheduledMeetingDate\":\"2026-12-10\",\"designScheduledMeeting\":{\"date\":\"2026-12-10\",\"time\":\"10:00 AM – 11:00 AM\",\"meetingType\":\"SHOWROOM_VISIT\",\"meetingMode\":null,\"updatedAt\":\"2026-12-09T12:45:58.338Z\"},\"rawPayload\":{\"projectName\":\"test-h\",\"contactNo\":\"7192029292\",\"clientEmail\":\"h@hubinterior.com\",\"externalLeadId\":\"AL-F9MTX8PR7B\",\"pid\":\"AL-F9MTX8PR7B\",\"sourceProject\":\"crm-inceneration\",\"salesExecutive\":\"Meghana\",\"salesExecutiveEmail\":\"ranjith@hubinteiror.com\",\"leadType\":\"addlead\",\"crmLeadType\":\"addlead\",\"leadId\":2572,\"crmLeadId\":2572,\"designerName\":\"test-designer\",\"propertyNotes\":\"okok\",\"configuration\":\"2 BHK\",\"appointmentDate\":\"2026-12-10\",\"appointmentSlot\":\"10:00 AM – 11:00 AM\",\"scheduleTimezone\":\"Asia/Kolkata\",\"meetingLabel\":\"Design Refinement Round (Revisit)\",\"milestoneSubStage\":\"Design Refinement Round (Revisit)\",\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"discovery\":{\"propertyLocation\":\"ok\",\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"configuration\":\"2 BHK\",\"bookingType\":\"APARTMENT\",\"propertyNotes\":\"okok\"},\"connection\":{\"floorPlanPublicLink\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floorPlanUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"floor_plans\":[{\"public_url\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"meetingType\":\"SHOWROOM_VISIT\",\"designerName\":\"test-designer\",\"configurationScope\":{\"propertyName\":\"ok\",\"bookingType\":\"APARTMENT\",\"designStylePreference\":null,\"expectedTimeline\":\"45 Days (Express)\",\"projectUnderstanding\":\"ok\\n---\\nok\",\"familySizeDetails\":\"ok\",\"kitchenLayout\":null,\"materialFinish\":null,\"selectedRoomNames\":[\"Modular Kitchen\",\"Living Room\"],\"selectedRooms\":[{\"roomName\":\"Modular Kitchen\",\"units\":[{\"label\":\"Base Units\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"Base Units\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"kk\"},{\"roomName\":\"Living Room\",\"units\":[{\"label\":\"TV Unit\",\"selected\":true},{\"label\":\"ok\",\"selected\":true}],\"unitsRequired\":[\"TV Unit\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"mm\"}],\"familyContactName\":null,\"familyContactRelationship\":null,\"familyContactPhone\":null,\"designHandoffNotes\":null,\"salesRiskNotes\":null,\"miscAddOns\":[],\"wfhSetup\":false,\"petFriendly\":false,\"referenceInspiration\":{\"aestheticNotes\":null,\"references\":[]},\"financialGuardrails\":{\"investmentRange\":\"₹6 Lakhs+\",\"sensitivity\":\"Moderate\",\"financing\":\"Self Funded\"},\"internalExecutiveNotes\":{\"personalityType\":null,\"competition\":null,\"executiveSummary\":null,\"internalNotes\":null,\"closureProbability\":null}}},\"budget\":\"2 BHK Standard Interiors - 6 Lakhs+\",\"language\":\"English\",\"bookingType\":\"APARTMENT\",\"propertyLocation\":\"ok\",\"meetingType\":\"SHOWROOM_VISIT\",\"floor_plans\":[{\"public_url\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"floorPlans\":[{\"publicUrl\":\"https://hows.hubinterior.com/v1/public/floor-plan/7dc29360-0947-4abd-bb09-1a30422523aa\",\"filename\":\"HUB_s.jpeg\",\"index\":0}],\"pincode\":\"560001\",\"leadSource\":\"Add Lead\"},\"meetingStatus\":null,\"action\":null,\"configurationScope\":{\"propertyName\":\"ok\",\"bookingType\":\"APARTMENT\",\"designStylePreference\":null,\"expectedTimeline\":\"45 Days (Express)\",\"projectUnderstanding\":\"ok\\n---\\nok\",\"familySizeDetails\":\"ok\",\"kitchenLayout\":null,\"materialFinish\":null,\"selectedRoomNames\":[\"Modular Kitchen\",\"Living Room\"],\"selectedRooms\":[{\"roomName\":\"Modular Kitchen\",\"theme\":null,\"unitsRequired\":[\"Base Units\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"kk\"},{\"roomName\":\"Living Room\",\"theme\":null,\"unitsRequired\":[\"TV Unit\",\"ok\"],\"falseCeilingRequired\":false,\"notes\":\"mm\"}],\"familyContactName\":null,\"familyContactRelationship\":null,\"familyContactPhone\":null,\"designHandoffNotes\":null,\"salesRiskNotes\":null,\"miscAddOns\":[],\"wfhSetup\":false,\"petFriendly\":false,\"referenceInspiration\":{\"aestheticNotes\":null,\"references\":[]},\"financialGuardrails\":{\"investmentRange\":\"₹6 Lakhs+\",\"sensitivity\":\"Moderate\",\"financing\":\"Self Funded\"},\"internalExecutiveNotes\":{\"personalityType\":null,\"competition\":null,\"executiveSummary\":null,\"internalNotes\":null,\"closureProbability\":null}},\"meetingScopeUpdatedAt\":\"2026-12-02T11:13:19.273Z\",\"scheduledMeetingSlot\":\"5:30 PM – 7:00 PM\",\"meetingWizLastCompleted\":{\"at\":\"2026-12-09T12:11:23.428Z\",\"meetingDate\":\"2026-12-09\"},\"meetingLabel\":\"Design Refinement Round (Revisit)\",\"milestoneSubStage\":\"Design Refinement Round (Revisit)\",\"crmDrrRevisit\":true}",
+    "client_email_alt": null,
+    "assigned_project_manager_id": null,
+    "prolance_project_id": null,
+    "prolance_quote_id": null,
+    "hold_note": null,
+    "hold_files": null,
+    "cancel_note": null,
+    "cancel_files": null,
+    "assigned_senior_project_manager_id": null,
+    "assigned_branch": null
+  },
+  "meetings": [
+    {
+      "id": 67073,
+      "lead_id": 100311,
+      "meeting_date": "2026-12-08T18:30:00.000Z",
+      "meeting_time": "5:30 PM",
+      "meeting_type": "pre_10",
+      "meeting_mode": "offline",
+      "meeting_status": "scheduled",
+      "progress": "completed",
+      "designer_id": 99890,
+      "source": "crm",
+      "branch": null,
+      "cancel_reason": null,
+      "cancel_files": null,
+      "reschedule_count": 0,
+      "feedback_designer": null,
+      "feedback_designer_at": null,
+      "feedback_designer_by": null,
+      "crm_appointment_id": 1854,
+      "is_drr_revisit": 0,
+      "started_at": "2026-12-09T06:41:29.000Z",
+      "ended_at": "2026-12-09T06:41:34.000Z",
+      "created_at": "2026-12-09T06:40:10.000Z",
+      "updated_at": "2026-12-09T06:41:38.000Z"
+    },
+    {
+      "id": 67074,
+      "lead_id": 100311,
+      "meeting_date": "2026-12-02T18:30:00.000Z",
+      "meeting_time": "2:30 PM",
+      "meeting_type": "pre_10",
+      "meeting_mode": "offline",
+      "meeting_status": "scheduled",
+      "progress": "meeting_never_happened",
+      "designer_id": 99890,
+      "source": "crm",
+      "branch": null,
+      "cancel_reason": null,
+      "cancel_files": null,
+      "reschedule_count": 0,
+      "feedback_designer": null,
+      "feedback_designer_at": null,
+      "feedback_designer_by": null,
+      "crm_appointment_id": null,
+      "is_drr_revisit": 1,
+      "started_at": null,
+      "ended_at": null,
+      "created_at": "2026-12-09T12:10:30.000Z",
+      "updated_at": "2026-12-09T12:10:30.000Z"
+    },
+    {
+      "id": 67120,
+      "lead_id": 100311,
+      "meeting_date": "2026-12-09T18:30:00.000Z",
+      "meeting_time": "10:00 AM",
+      "meeting_type": "pre_10",
+      "meeting_mode": "offline",
+      "meeting_status": "rescheduled",
+      "progress": "completed",
+      "designer_id": 99890,
+      "source": "crm",
+      "branch": null,
+      "cancel_reason": null,
+      "cancel_files": null,
+      "reschedule_count": 1,
+      "feedback_designer": "meeting completed",
+      "feedback_designer_at": "2026-12-10T00:14:31.000Z",
+      "feedback_designer_by": "Susmita Mondal",
+      "crm_appointment_id": 1856,
+      "is_drr_revisit": 1,
+      "started_at": null,
+      "ended_at": "2026-12-10T00:14:31.000Z",
+      "created_at": "2026-12-09T06:42:46.000Z",
+      "updated_at": "2026-12-10T00:14:31.000Z"
+    }
+  ],
+  "history": [
+    {
+      "id": 69999,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796209878305",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-02T11:11:12.683Z",
+        "description": "Lead created from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-02T05:41:18.000Z"
+    },
+    {
+      "id": 70000,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796209934965",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-02T11:12:14.935Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-02T05:42:15.000Z"
+    },
+    {
+      "id": 70001,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796209937125",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-02T11:12:17.088Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-02T05:42:17.000Z"
+    },
+    {
+      "id": 70002,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796209964917-ir2dgs",
+        "meta": {
+          "isDrr": false,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 55662,
+          "meetingDate": "2026-12-02",
+          "meetingTime": "5:00 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "CRM",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-02 5:00 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-02T11:12:44.917Z",
+        "description": "CRM meeting scheduled for 2026-12-02 5:00 PM."
+      },
+      "created_at": "2026-12-02T05:42:45.000Z"
+    },
+    {
+      "id": 70003,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796209965486",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-02T11:12:45.470Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-02T05:42:45.000Z"
+    },
+    {
+      "id": 70004,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796209973081",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-02T11:12:53.065Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-02T05:42:53.000Z"
+    },
+    {
+      "id": 70005,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796209994673-15nonm",
+        "meta": {
+          "action": "started",
+          "meetingId": 55662,
+          "meetingDate": "2026-12-02",
+          "meetingTime": "5:00 PM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting started."
+        },
+        "taskName": "Meeting in progress",
+        "timestamp": "2026-12-02T11:13:14.673Z",
+        "description": "CRM meeting started."
+      },
+      "created_at": "2026-12-02T05:43:15.000Z"
+    },
+    {
+      "id": 70006,
+      "lead_id": 100311,
+      "event": {
+        "id": "ev-mwiz-1796210280864-h6r9rt",
+        "meta": {
+          "leadId": 100311,
+          "source": "meeting_wiz_final_quote",
+          "quoteId": null,
+          "startedAt": "2026-12-02T11:17:52.779Z",
+          "quoteTotal": null,
+          "completedAt": "2026-12-02T11:18:00.864Z",
+          "meetingDate": "2026-12-02",
+          "durationSeconds": 8,
+          "incentiveMeeting": true,
+          "durationFormatted": "00:00:08"
+        },
+        "type": "completed",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": "https://designmod.s3.ap-south-2.amazonaws.com/profile-images/user-1-1787164230044.jpg"
+        },
+        "taskName": "Meeting wizard session completed",
+        "timestamp": "2026-12-02T11:18:00.864Z",
+        "description": "Meeting wizard session completed (00:00:08). Counted toward designer incentives.",
+        "milestoneName": "Meeting Wizard"
+      },
+      "created_at": "2026-12-02T05:43:23.000Z"
+    },
+    {
+      "id": 70007,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796210002848-a6ai68",
+        "meta": {
+          "isDrr": false,
+          "action": "completed",
+          "source": "crm",
+          "meetingId": 55662,
+          "meetingDate": "2026-12-02",
+          "meetingTime": "5:00 PM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting ended."
+        },
+        "taskName": "Meeting Successful",
+        "timestamp": "2026-12-02T11:13:22.848Z",
+        "description": "CRM meeting ended."
+      },
+      "created_at": "2026-12-02T05:43:23.000Z"
+    },
+    {
+      "id": 76985,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796279284227-0yeimb",
+        "meta": {
+          "isDrr": true,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 62629,
+          "meetingDate": "2026-12-03",
+          "meetingTime": "2:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "CRM",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-03T06:28:04.227Z",
+        "description": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+      },
+      "created_at": "2026-12-03T00:58:04.000Z"
+    },
+    {
+      "id": 76986,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796279285409",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-03T06:28:05.370Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-03T00:58:05.000Z"
+    },
+    {
+      "id": 77105,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280129467-dppiko",
+        "meta": {
+          "from": "crm_hub",
+          "action": "feedback_designer",
+          "meetingId": 62629,
+          "feedbackBy": "Susmita Mondal",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "ok"
+        },
+        "taskName": "CRM designer feedback",
+        "timestamp": "2026-12-03T06:42:09.467Z",
+        "description": "ok"
+      },
+      "created_at": "2026-12-03T01:12:09.000Z"
+    },
+    {
+      "id": 77106,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280129855-v4w47u",
+        "meta": {
+          "isDrr": true,
+          "action": "completed",
+          "source": "crm",
+          "meetingId": 62629,
+          "meetingDate": "2026-12-03",
+          "meetingTime": "2:30 PM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "Design Refinement Round visit marked Meeting Successful."
+        },
+        "taskName": "Meeting Successful (DRR)",
+        "timestamp": "2026-12-03T06:42:09.855Z",
+        "description": "Design Refinement Round visit marked Meeting Successful."
+      },
+      "created_at": "2026-12-03T01:12:10.000Z"
+    },
+    {
+      "id": 77107,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280129982-uvqscj",
+        "meta": {
+          "isDrr": true,
+          "action": "drr_crm_sync",
+          "outcome": "successful",
+          "crmSynced": false,
+          "meetingId": 62629,
+          "crmSyncBase": null,
+          "crmSyncError": "No crmAppointmentId on this meeting — outcome saved in Design only",
+          "meetingProgress": "MEETING_SUCCESSFUL",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "Saved in Design as Meeting Successful (DRR). CRM not updated: No crmAppointmentId on this meeting — outcome saved in Design only"
+        },
+        "taskName": "CRM progress sync pending (DRR)",
+        "timestamp": "2026-12-03T06:42:09.982Z",
+        "description": "Saved in Design as Meeting Successful (DRR). CRM not updated: No crmAppointmentId on this meeting — outcome saved in Design only"
+      },
+      "created_at": "2026-12-03T01:12:10.000Z"
+    },
+    {
+      "id": 77116,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280156324-opc9ad",
+        "meta": {
+          "isDrr": true,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 62755,
+          "meetingDate": "2026-12-03",
+          "meetingTime": "2:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "reconcile-drr",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-03T06:42:36.324Z",
+        "description": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+      },
+      "created_at": "2026-12-03T01:12:36.000Z"
+    },
+    {
+      "id": 77225,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280524515-4ooxv5",
+        "meta": {
+          "isDrr": true,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 62864,
+          "meetingDate": "2026-12-03",
+          "meetingTime": "2:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "reconcile-drr",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-03T06:48:44.515Z",
+        "description": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+      },
+      "created_at": "2026-12-03T01:18:45.000Z"
+    },
+    {
+      "id": 77347,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796280795137-pc82yf",
+        "meta": {
+          "isDrr": true,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 62986,
+          "meetingDate": "2026-12-03",
+          "meetingTime": "2:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "reconcile-drr",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-03T06:53:15.137Z",
+        "description": "CRM meeting scheduled for 2026-12-03 2:30 PM."
+      },
+      "created_at": "2026-12-03T01:23:15.000Z"
+    },
+    {
+      "id": 81928,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796818211289-j7rv6y",
+        "meta": {
+          "isDrr": false,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 67073,
+          "meetingDate": "2026-12-09",
+          "meetingTime": "5:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "CRM",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-09 5:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-09T12:10:11.289Z",
+        "description": "CRM meeting scheduled for 2026-12-09 5:30 PM."
+      },
+      "created_at": "2026-12-09T06:40:11.000Z"
+    },
+    {
+      "id": 81929,
+      "lead_id": 100311,
+      "event": {
+        "id": "crm-hub-upsert-1796818220632",
+        "type": "note",
+        "user": {
+          "name": "CRM Hub"
+        },
+        "details": {
+          "kind": "crm_hub_upsert",
+          "crmLeadId": 2572,
+          "crmLeadType": "addlead"
+        },
+        "taskName": "CRM Hub intake",
+        "timestamp": "2026-12-09T12:10:17.455Z",
+        "description": "Lead updated from CRM Booking & Token",
+        "milestoneName": "Pre 10%"
+      },
+      "created_at": "2026-12-09T06:40:21.000Z"
+    },
+    {
+      "id": 81952,
+      "lead_id": 100311,
+      "event": {
+        "id": "ev-mwiz-1796818283428-z1dz95",
+        "meta": {
+          "leadId": 100311,
+          "source": "meeting_wiz_final_quote",
+          "quoteId": null,
+          "startedAt": "2026-12-09T12:11:14.868Z",
+          "quoteTotal": null,
+          "completedAt": "2026-12-09T12:11:23.428Z",
+          "meetingDate": "2026-12-09",
+          "durationSeconds": 8,
+          "incentiveMeeting": true,
+          "durationFormatted": "00:00:08"
+        },
+        "type": "completed",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": "https://designmod.s3.ap-south-2.amazonaws.com/profile-images/user-1-1787164230044.jpg"
+        },
+        "taskName": "Meeting wizard session completed",
+        "timestamp": "2026-12-09T12:11:23.428Z",
+        "description": "Meeting wizard session completed (00:00:08). Counted toward designer incentives.",
+        "milestoneName": "Meeting Wizard"
+      },
+      "created_at": "2026-12-09T06:41:24.000Z"
+    },
+    {
+      "id": 81953,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796818289811-tqegr4",
+        "meta": {
+          "action": "started",
+          "meetingId": 67073,
+          "meetingDate": "2026-12-09",
+          "meetingTime": "5:30 PM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting started."
+        },
+        "taskName": "Meeting in progress",
+        "timestamp": "2026-12-09T12:11:29.811Z",
+        "description": "CRM meeting started."
+      },
+      "created_at": "2026-12-09T06:41:30.000Z"
+    },
+    {
+      "id": 81954,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796818296071-eou7nr",
+        "meta": {
+          "isDrr": false,
+          "action": "completed",
+          "source": "crm",
+          "meetingId": 67073,
+          "meetingDate": "2026-12-09",
+          "meetingTime": "5:30 PM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting ended."
+        },
+        "taskName": "Meeting Successful",
+        "timestamp": "2026-12-09T12:11:36.071Z",
+        "description": "CRM meeting ended."
+      },
+      "created_at": "2026-12-09T06:41:36.000Z"
+    },
+    {
+      "id": 81979,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796818366148-1ipshp",
+        "meta": {
+          "isDrr": true,
+          "action": "scheduled",
+          "source": "crm",
+          "meetingId": 67120,
+          "meetingDate": "2026-12-09",
+          "meetingTime": "5:30 PM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "reconcile-drr",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting scheduled for 2026-12-09 5:30 PM."
+        },
+        "taskName": "Meeting scheduled",
+        "timestamp": "2026-12-09T12:12:46.148Z",
+        "description": "CRM meeting scheduled for 2026-12-09 5:30 PM."
+      },
+      "created_at": "2026-12-09T06:42:46.000Z"
+    },
+    {
+      "id": 82149,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796820426211-1jrpq0",
+        "meta": {
+          "action": "rescheduled",
+          "source": "crm",
+          "fromDate": "2026-12-09",
+          "fromTime": "5:30 PM",
+          "meetingId": 67120,
+          "meetingDate": "2026-12-10",
+          "meetingTime": "10:00 AM",
+          "crmAppointmentId": null
+        },
+        "type": "note",
+        "user": {
+          "name": "CRM",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM meeting moved to 2026-12-10 10:00 AM."
+        },
+        "taskName": "Meeting rescheduled",
+        "timestamp": "2026-12-09T12:47:06.211Z",
+        "description": "CRM meeting moved to 2026-12-10 10:00 AM."
+      },
+      "created_at": "2026-12-09T07:17:06.000Z"
+    },
+    {
+      "id": 82643,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796881470534-gm606j",
+        "meta": {
+          "from": "crm_hub",
+          "action": "feedback_designer",
+          "meetingId": 67120,
+          "feedbackBy": "Susmita Mondal",
+          "crmAppointmentId": 1856
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "meeting completed"
+        },
+        "taskName": "CRM designer feedback",
+        "timestamp": "2026-12-10T05:44:30.534Z",
+        "description": "meeting completed"
+      },
+      "created_at": "2026-12-10T00:14:31.000Z"
+    },
+    {
+      "id": 82644,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796881470788-xn06nm",
+        "meta": {
+          "isDrr": true,
+          "action": "completed",
+          "source": "crm",
+          "meetingId": 67120,
+          "meetingDate": "2026-12-10",
+          "meetingTime": "10:00 AM"
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "Design Refinement Round visit marked Meeting Successful."
+        },
+        "taskName": "Meeting Successful (DRR)",
+        "timestamp": "2026-12-10T05:44:30.788Z",
+        "description": "Design Refinement Round visit marked Meeting Successful."
+      },
+      "created_at": "2026-12-10T00:14:31.000Z"
+    },
+    {
+      "id": 82645,
+      "lead_id": 100311,
+      "event": {
+        "id": "meeting-100311-1796881471033-2qpfzn",
+        "meta": {
+          "isDrr": true,
+          "action": "drr_crm_sync",
+          "outcome": "successful",
+          "crmSynced": true,
+          "meetingId": 67120,
+          "crmSyncBase": "https://hows.hubinterior.com/v1/Appointment/1856/meeting-outcome",
+          "crmSyncError": null,
+          "meetingProgress": "MEETING_SUCCESSFUL",
+          "crmAppointmentId": 1856
+        },
+        "type": "note",
+        "user": {
+          "name": "Susmita Mondal",
+          "avatar": null
+        },
+        "details": {
+          "kind": "note",
+          "noteText": "CRM appointment 1856 updated to Meeting Successful (DRR)."
+        },
+        "taskName": "CRM progress synced (DRR)",
+        "timestamp": "2026-12-10T05:44:31.033Z",
+        "description": "CRM appointment 1856 updated to Meeting Successful (DRR)."
+      },
+      "created_at": "2026-12-10T00:14:31.000Z"
+    }
+  ]
+}
