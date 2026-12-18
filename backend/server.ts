@@ -58,6 +58,10 @@ import {
   startLeadHold,
 } from "./leadHoldPeriods";
 import {
+  designManagerTeamAssigneeInClause,
+  isLeadAssigneeVisibleToDesignManager,
+} from "./lib/designManagerTeamScope";
+import {
   MeetingActionError,
   cancelLeadMeeting,
   cancelCrmMeetingsForLead,
@@ -3191,11 +3195,12 @@ async function getLeadAccessRowForUser(
   }
 
   if (role === "design_manager") {
-    const [dmCheck] = await pool.query(
-      `SELECT 1 FROM users d WHERE d.id = ? AND d.design_manager_id = ?`,
-      [row.assigned_designer_id, user.id],
+    const visible = await isLeadAssigneeVisibleToDesignManager(
+      pool,
+      row.assigned_designer_id,
+      Number(user.id),
     );
-    if ((dmCheck as any[]).length === 0) {
+    if (!visible) {
       res.status(404).json({ message: "Lead not found" });
       return { ok: false };
     }
@@ -20400,9 +20405,8 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       queueWhereSql = " WHERE l.assigned_designer_id = ? ";
       queueWhereParams.push(Number(user.id));
     } else if (user?.id && role === "design_manager") {
-      queueWhereSql =
-        " WHERE l.assigned_designer_id IN (SELECT id FROM users WHERE design_manager_id = ?) ";
-      queueWhereParams.push(Number(user.id));
+      queueWhereSql = ` WHERE ${designManagerTeamAssigneeInClause("l.assigned_designer_id")} `;
+      queueWhereParams.push(Number(user.id), Number(user.id));
     } else if (user?.id && role === "project_manager") {
       queueWhereSql = " WHERE l.assigned_project_manager_id = ? ";
       queueWhereParams.push(Number(user.id));
@@ -21063,14 +21067,17 @@ app.post("/api/leads/:id/assign-designer", async (req: Request, res: Response) =
     if (!lead) return res.status(404).json({ message: "Lead not found" });
 
     if (role === "design_manager") {
-      const [visibilityRows] = await pool.query(
-        `SELECT 1
-         FROM leads l
-         INNER JOIN users d ON d.id = l.assigned_designer_id
-         WHERE l.id = ? AND d.design_manager_id = ?`,
-        [leadId, user.id],
+      const [leadAssignRows] = await pool.query(
+        "SELECT assigned_designer_id AS assignedDesignerId FROM leads WHERE id = ? LIMIT 1",
+        [leadId],
       );
-      if ((visibilityRows as any[]).length === 0) {
+      const leadAssign = (leadAssignRows as { assignedDesignerId?: number | null }[])[0];
+      const visible = await isLeadAssigneeVisibleToDesignManager(
+        pool,
+        leadAssign?.assignedDesignerId ?? null,
+        Number(user.id),
+      );
+      if (!visible) {
         return res.status(403).json({ message: "You can reassign only leads from your team" });
       }
     }
@@ -21177,14 +21184,17 @@ app.post("/api/leads/assign-designer/bulk", async (req: Request, res: Response) 
     const updatedLeadIds: number[] = [];
     for (const leadId of leadIds) {
       if (role === "design_manager") {
-        const [visibilityRows] = await pool.query(
-          `SELECT 1
-           FROM leads l
-           INNER JOIN users d ON d.id = l.assigned_designer_id
-           WHERE l.id = ? AND d.design_manager_id = ?`,
-          [leadId, user.id],
+        const [leadAssignRows] = await pool.query(
+          "SELECT assigned_designer_id AS assignedDesignerId FROM leads WHERE id = ? LIMIT 1",
+          [leadId],
         );
-        if ((visibilityRows as any[]).length === 0) continue;
+        const leadAssign = (leadAssignRows as { assignedDesignerId?: number | null }[])[0];
+        const visible = await isLeadAssigneeVisibleToDesignManager(
+          pool,
+          leadAssign?.assignedDesignerId ?? null,
+          Number(user.id),
+        );
+        if (!visible) continue;
       }
       await pool.query("UPDATE leads SET assigned_designer_id = ?, update_at = ? WHERE id = ?", [
         designerId,
@@ -21613,13 +21623,12 @@ app.get("/api/leads/:id", async (req: Request, res: Response) => {
       }
 
       if (user && role === "design_manager") {
-        const [dmCheck] = await pool.query(
-          `SELECT 1
-           FROM users d
-           WHERE d.id = ? AND d.design_manager_id = ?`,
-          [row.assigned_designer_id, user.id],
+        const visible = await isLeadAssigneeVisibleToDesignManager(
+          pool,
+          row.assigned_designer_id,
+          Number(user.id),
         );
-        if ((dmCheck as any[]).length === 0) {
+        if (!visible) {
           return res.status(404).json({ message: "Lead not found" });
         }
       }
@@ -22221,11 +22230,12 @@ app.patch("/api/leads/:id/prolance-ids", async (req: Request, res: Response) => 
     }
 
     if (role === "design_manager") {
-      const [dmCheck] = await pool.query(
-        `SELECT 1 FROM users d WHERE d.id = ? AND d.design_manager_id = ?`,
-        [row.assigned_designer_id, user.id],
+      const visible = await isLeadAssigneeVisibleToDesignManager(
+        pool,
+        row.assigned_designer_id,
+        Number(user.id),
       );
-      if ((dmCheck as any[]).length === 0) {
+      if (!visible) {
         return res.status(404).json({ message: "Lead not found" });
       }
     }
@@ -23716,11 +23726,12 @@ app.patch("/api/leads/:id/client-emails", async (req: Request, res: Response) =>
     }
 
     if (role === "design_manager") {
-      const [dmCheck] = await pool.query(
-        `SELECT 1 FROM users d WHERE d.id = ? AND d.design_manager_id = ?`,
-        [row.assigned_designer_id, user.id],
+      const visible = await isLeadAssigneeVisibleToDesignManager(
+        pool,
+        row.assigned_designer_id,
+        Number(user.id),
       );
-      if (!row.assigned_designer_id || (dmCheck as any[]).length === 0) {
+      if (!visible) {
         return res.status(404).json({ message: "Lead not found" });
       }
     }
