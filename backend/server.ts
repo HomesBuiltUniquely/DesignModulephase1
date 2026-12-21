@@ -261,8 +261,8 @@ const pool = mysql.createPool({
   password: process.env.DB_PASSWORD || "Hubinterior2019",
   database: process.env.DB_NAME || "DesignMod",
   port: Number(process.env.DB_PORT || 3306),
-  connectionLimit: 20,
-  maxIdle: 10,
+  connectionLimit: 40,
+  maxIdle: 16,
   idleTimeout: 60_000,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
@@ -24938,10 +24938,14 @@ async function listPersonalAppointmentsForMeetingBoard(limitToUserIds?: number[]
  * Admin sees every meeting. Designer, design manager, and TDM see only their team.
  * GET /api/meetings/scheduled
  */
-const MEETING_BOARD_RESPONSE_CACHE_MS = 4_000;
+const MEETING_BOARD_RESPONSE_CACHE_MS = 20_000;
 const meetingBoardResponseCache = new Map<
   string,
   { at: number; body: { meetings: unknown[]; personalWarning: string | null } }
+>();
+const meetingBoardInflight = new Map<
+  string,
+  Promise<{ meetings: unknown[]; personalWarning: string | null }>
 >();
 
 function clearMeetingBoardResponseCache() {
@@ -24971,12 +24975,14 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
       req.query.fresh === "1" ||
       req.query.fresh === "true";
     const cacheKey = [
-      actingUser.id,
-      scope.all ? "all" : scope.userIds.slice().sort((a, b) => a - b).join(","),
+      scope.all ? "all" : `u:${scope.userIds.slice().sort((a, b) => a - b).join(",")}`,
       fromIso || "-",
       toIso || "-",
     ].join("|");
-    if (forceRefresh) meetingBoardResponseCache.delete(cacheKey);
+    if (forceRefresh) {
+      meetingBoardResponseCache.delete(cacheKey);
+      meetingBoardInflight.delete(cacheKey);
+    }
     const cached = forceRefresh ? undefined : meetingBoardResponseCache.get(cacheKey);
     if (cached && Date.now() - cached.at < MEETING_BOARD_RESPONSE_CACHE_MS) {
       console.log(
@@ -24985,62 +24991,74 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
       return res.json(cached.body);
     }
 
-    // Client meetings first — personal ERP must never block the board (hosted timed out).
-    const meetings = await listLeadMeetings(pool, {
-      ...(scope.all ? {} : { designerIds: scope.userIds }),
-      ...(fromIso ? { fromIso } : {}),
-      ...(toIso ? { toIso } : {}),
-    });
-    const clientMs = Date.now() - startedAt;
+    let inflight = meetingBoardInflight.get(cacheKey);
+    if (!inflight) {
+      inflight = (async () => {
+        const meetings = await listLeadMeetings(pool, {
+          ...(scope.all ? {} : { designerIds: scope.userIds }),
+          ...(fromIso ? { fromIso } : {}),
+          ...(toIso ? { toIso } : {}),
+        });
+        const clientMs = Date.now() - startedAt;
 
-    let personal: Record<string, unknown>[] = [];
-    let personalWarning: string | null = null;
-    // Friday behavior: always try personal, never block the board. Warm cache in background on miss.
-    const PERSONAL_BOARD_BUDGET_MS = clientMs > 5000 ? 200 : 800;
-    try {
-      const personalResult = await Promise.race([
-        listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds)
-          .then((board) => ({ ok: true as const, board }))
-          .catch((personalErr) => {
-            console.error("[meeting-board] personal appointments failed", personalErr);
-            return {
-              ok: false as const,
-              warning: "Personal appointments could not be loaded. Client meetings are still shown.",
-            };
-          }),
-        new Promise<{ ok: false; warning: string }>((resolve) => {
-          setTimeout(
-            () =>
-              resolve({
-                ok: false,
-                warning: "Personal appointments are still loading. Client meetings are shown now.",
+        let personal: Record<string, unknown>[] = [];
+        let personalWarning: string | null = null;
+        const PERSONAL_BOARD_BUDGET_MS = clientMs > 5000 ? 200 : 800;
+        try {
+          const personalResult = await Promise.race([
+            listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds)
+              .then((board) => ({ ok: true as const, board }))
+              .catch((personalErr) => {
+                console.error("[meeting-board] personal appointments failed", personalErr);
+                return {
+                  ok: false as const,
+                  warning: "Personal appointments could not be loaded. Client meetings are still shown.",
+                };
               }),
-            PERSONAL_BOARD_BUDGET_MS,
-          );
-        }),
-      ]);
-      if (personalResult.ok) {
-        personal = personalResult.board.meetings;
-        personalWarning = personalResult.board.warning;
-      } else {
-        personalWarning = personalResult.warning;
-        void listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds).catch(() => undefined);
-      }
-    } catch (personalErr) {
-      console.error("[meeting-board] personal appointments failed", personalErr);
-      personalWarning = "Personal appointments could not be loaded. Client meetings are still shown.";
-      void listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds).catch(() => undefined);
+            new Promise<{ ok: false; warning: string }>((resolve) => {
+              setTimeout(
+                () =>
+                  resolve({
+                    ok: false,
+                    warning: "Personal appointments are still loading. Client meetings are shown now.",
+                  }),
+                PERSONAL_BOARD_BUDGET_MS,
+              );
+            }),
+          ]);
+          if (personalResult.ok) {
+            personal = personalResult.board.meetings;
+            personalWarning = personalResult.board.warning;
+          } else {
+            personalWarning = personalResult.warning;
+            void listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds).catch(() => undefined);
+          }
+        } catch (personalErr) {
+          console.error("[meeting-board] personal appointments failed", personalErr);
+          personalWarning = "Personal appointments could not be loaded. Client meetings are still shown.";
+          void listPersonalAppointmentsForMeetingBoard(scope.all ? undefined : scope.userIds).catch(() => undefined);
+        }
+
+        const body = { meetings: [...meetings, ...personal], personalWarning };
+        meetingBoardResponseCache.set(cacheKey, { at: Date.now(), body });
+        if (meetingBoardResponseCache.size > 40) {
+          const oldest = [...meetingBoardResponseCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]?.[0];
+          if (oldest) meetingBoardResponseCache.delete(oldest);
+        }
+        console.log(
+          `[meeting-board] scheduled list ready in ${Date.now() - startedAt}ms (client=${meetings.length}, personal=${personal.length}, clientMs=${clientMs})`,
+        );
+        return body;
+      })();
+      meetingBoardInflight.set(cacheKey, inflight);
+      void inflight.finally(() => {
+        if (meetingBoardInflight.get(cacheKey) === inflight) meetingBoardInflight.delete(cacheKey);
+      });
+    } else {
+      console.log(`[meeting-board] scheduled list coalesced in-flight key=${cacheKey}`);
     }
 
-    const body = { meetings: [...meetings, ...personal], personalWarning };
-    meetingBoardResponseCache.set(cacheKey, { at: Date.now(), body });
-    if (meetingBoardResponseCache.size > 40) {
-      const oldest = [...meetingBoardResponseCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]?.[0];
-      if (oldest) meetingBoardResponseCache.delete(oldest);
-    }
-    console.log(
-      `[meeting-board] scheduled list ready in ${Date.now() - startedAt}ms (client=${meetings.length}, personal=${personal.length}, clientMs=${clientMs})`,
-    );
+    const body = await inflight;
     return res.json(body);
   } catch (err) {
     console.error("scheduled meetings list error", err);
