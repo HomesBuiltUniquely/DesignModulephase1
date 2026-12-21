@@ -274,8 +274,9 @@ export async function resolveTeamDesignerIds(
   const r = role.trim().toLowerCase();
   if (r === 'design_manager') {
     const [rows] = (await pool.query(
-      `SELECT id FROM ${prefixes}users WHERE design_manager_id = ? AND role = 'designer'`,
-      [managerUserId]
+      `SELECT id FROM ${prefixes}users
+       WHERE id = ? OR (role = 'designer' AND design_manager_id = ?)`,
+      [managerUserId, managerUserId]
     )) as [{ id: number }[]];
     return (Array.isArray(rows) ? rows : []).map((row) => Number(row.id)).filter((id) => id > 0);
   }
