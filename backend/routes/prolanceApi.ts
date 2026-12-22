@@ -2865,7 +2865,8 @@ export function registerProlanceRoutes(
     const credsMap = readPartnerCredentialsMap();
     const [userRows] = await pool.query("SELECT email FROM users WHERE id = ? LIMIT 1", [user.id]);
     const emailRaw = asString((userRows as { email?: unknown }[])[0]?.email);
-    const yourCred = await resolvePartnerCredentialForUser(pool, user.id);
+    const userEmail = normalizeUserKey(emailRaw);
+    const yourCred = lookupPartnerCredentialInMap(credsMap, emailRaw, user.id);
     return res.json({
       baseUrl: baseUrl(),
       hasApiKey: Boolean(envTrim("PROLANCE_API_KEY")),
@@ -2903,12 +2904,10 @@ export function registerProlanceRoutes(
       }
 
       // Fallback: allow explicit body username/password (legacy / testing).
-      const username = asString(req.body?.username);
-      const password = asString(req.body?.password);
+      const username = asString(req.body?.username) || asString(envTrim("PROLANCE_USERNAME"));
+      const password = asString(req.body?.password) || asString(envTrim("PROLANCE_PASSWORD"));
       if (!username || !password) {
-        return res.status(cached.status || 500).json({
-          message: cached.message || "Prolance API credentials are not configured",
-        });
+        return res.status(400).json({ message: "username and password are required" });
       }
       const upstream = await proxiedFetch({
         method: "POST",

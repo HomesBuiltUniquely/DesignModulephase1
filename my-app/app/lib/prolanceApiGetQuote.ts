@@ -380,19 +380,6 @@ export async function runProlanceGetQuoteApiFlow(params: {
                     typeof partnerBody === "object" &&
                     (partnerBody.access_token || partnerBody.accessToken || partnerBody.token)) ||
                 "";
-            const partnerMsg =
-                (partnerBody && typeof partnerBody === "object" && (partnerBody.message || partnerBody.error)) ||
-                "";
-            const partnerNeedsLegacyToken =
-                !partnerRes.ok && /token is required/i.test(String(partnerMsg || ""));
-
-            // Keep partner-login errors visible. Only call /token for older backends that still require it.
-            if (!partnerRes.ok && !partnerNeedsLegacyToken) {
-                return {
-                    ok: false as const,
-                    message: String(partnerMsg || "Failed to login partner / fetch origin session."),
-                };
-            }
 
             // Legacy fallback if partner login response has no hub token.
             if (!String(prolanceToken).trim()) {
@@ -416,14 +403,15 @@ export async function runProlanceGetQuoteApiFlow(params: {
                 if (!tokenRes.ok || !String(prolanceToken).trim()) {
                     const msg =
                         (tokenBody && typeof tokenBody === "object" && (tokenBody.message || tokenBody.error)) ||
-                        partnerMsg ||
                         "Failed to generate Prolance token.";
                     return { ok: false as const, message: String(msg) };
                 }
             }
 
             if (!partnerRes.ok || !String(originSessionID).trim()) {
-                const msg = partnerMsg || "Failed to login partner / fetch origin session.";
+                const msg =
+                    (partnerBody && typeof partnerBody === "object" && (partnerBody.message || partnerBody.error)) ||
+                    "Failed to login partner / fetch origin session.";
                 // Prefer hub-token detail when partner login failed because token was rejected.
                 if (!String(prolanceToken).trim() && typeof msg === "string" && /token|password|hubapi|credential/i.test(msg)) {
                     return { ok: false as const, message: String(msg) };
