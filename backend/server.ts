@@ -118,13 +118,13 @@ import {
 } from "./leadProjectMembers";
 
 /**
- * Load backend/.env before dotenv. Supports `export KEY=value` and quoted values.
+ * Load backend/.env and env.sh before dotenv. Supports `export KEY=value` and quoted values.
  * Unquoted values keep `#` (needed for passwords like Hub@API#26 — dotenv treats bare `#` as a comment).
+ * Also checks parent/cwd so `node dist/server.js` and PM2 restarts still find backend/.env and env.sh.
  */
-function loadEnvFile() {
-  const envPath = path.join(__dirname, ".env");
-  if (!fs.existsSync(envPath)) return;
-  const raw = fs.readFileSync(envPath, "utf8");
+function applyEnvFile(envPath: string, opts?: { fillEmptyOnly?: boolean }) {
+  if (!fs.existsSync(envPath)) return false;
+  const raw = fs.readFileSync(envPath, "utf8").replace(/^\uFEFF/, "");
   raw.split(/\r?\n/).forEach((line) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) return;
@@ -132,20 +132,50 @@ function loadEnvFile() {
     if (idx === -1) return;
     let key = trimmed.slice(0, idx).trim();
     if (key.startsWith("export ")) key = key.slice(7).trim();
+    if (!key) return;
     let value = trimmed.slice(idx + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);
     }
+    if (opts?.fillEmptyOnly && String(process.env[key] || "").trim()) return;
     // Always apply file values so a truncated dotenv load cannot stick.
     process.env[key] = value;
   });
+  return true;
+}
+
+function loadEnvFile() {
+  const dirs = Array.from(
+    new Set([__dirname, path.join(__dirname, ".."), process.cwd()].map((dir) => path.resolve(dir))),
+  );
+  const loaded: string[] = [];
+  for (const dir of dirs) {
+    const envPath = path.join(dir, ".env");
+    if (applyEnvFile(envPath)) loaded.push(envPath);
+  }
+  // PM2 restart does not re-source env.sh. Fill any missing Prolance/API keys from env.sh.
+  for (const dir of dirs) {
+    const envPath = path.join(dir, "env.sh");
+    if (applyEnvFile(envPath, { fillEmptyOnly: true })) loaded.push(envPath);
+  }
+  if (loaded.length) {
+    console.log("[env] loaded", loaded);
+  }
 }
 
 loadEnvFile();
 // Fill any remaining keys that dotenv understands; file values already set above win.
 try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  require("dotenv").config({ path: path.join(__dirname, ".env"), override: false });
+  const dotenvCandidates = [
+    path.join(__dirname, ".env"),
+    path.join(__dirname, "..", ".env"),
+    path.join(process.cwd(), ".env"),
+  ];
+  for (const dotenvPath of dotenvCandidates) {
+    if (!fs.existsSync(dotenvPath)) continue;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require("dotenv").config({ path: dotenvPath, override: false });
+  }
 } catch {
   /* optional */
 }
