@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { getApiBase, isProductionQuoteHost } from '@/app/lib/apiBase';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/app/auth/AuthContext';
 import { extractQuoteIdFromBody } from '@/app/lib/prolanceApiGetQuote';
 import { QuoteExperienceView } from '@/app/quote/QuoteExperienceView';
@@ -328,21 +328,9 @@ function normalizeQuote(payload: unknown, fallbackQuoteId: string): NormalizedQu
       (Math.abs(apiPayable - quoteGross) <= tolerance || apiPayable >= quoteGross - disc);
     if (hubDisc > 0) {
       const fees = pickedFeesExplicit ?? 0;
-      const grossWithFees = quoteGross + fees;
-      if (quoteGross !== sumRoomTotals) {
-        totalPayableAmount = Math.max(0, grossWithFees - hubDisc);
-      } else if (apiPayable != null && apiPayable > 0) {
-        const looksNet =
-          grossWithFees > 0 &&
-          Math.abs(apiPayable - (grossWithFees - hubDisc)) <= Math.max(500, hubDisc * 0.08);
-        const looksGross =
-          grossWithFees > 0 &&
-          Math.abs(apiPayable - grossWithFees) <= Math.max(500, grossWithFees * 0.02);
-        totalPayableAmount =
-          looksNet && !looksGross ? apiPayable : Math.max(0, apiPayable - hubDisc);
-      } else {
-        totalPayableAmount = Math.max(0, grossWithFees - hubDisc);
-      }
+      // One payable for the header and the breakdown. Subtracting the hub
+      // discount from a stored payable as well drops the estimated total.
+      totalPayableAmount = Math.max(0, quoteGross + fees - hubDisc);
     } else if (apiPlausible) {
       totalPayableAmount = apiPayable;
     } else {
@@ -466,7 +454,6 @@ export type QuoteExperienceProps = {
 
 export function QuoteExperience({ quoteId: quoteIdProp, preloadedPayload }: QuoteExperienceProps) {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const pathname = usePathname();
   const { sessionId, user } = useAuth();
   const isInternalMode = searchParams.get('internal') === '1';
@@ -913,27 +900,6 @@ export function QuoteExperience({ quoteId: quoteIdProp, preloadedPayload }: Quot
       cancelled = true;
     };
   }, [versionFetchId, isInternalMode, useCrmQuoteApi, sessionId]);
-
-  useEffect(() => {
-    if (!crmAudience || !isInternalMode) return;
-    if (isPreviewingQuoteVersion) return;
-    if (crmActiveVersionNumber == null || crmActiveVersionNumber < 1) return;
-    if (viewingVersionNumber != null && viewingVersionNumber >= crmActiveVersionNumber) return;
-    if (viewingVersionNumber == null) return;
-    const q = new URLSearchParams(searchParams.toString());
-    q.set('version', String(crmActiveVersionNumber));
-    q.delete('view');
-    router.replace(`${pathname}?${q.toString()}`, { scroll: false });
-  }, [
-    crmAudience,
-    isInternalMode,
-    isPreviewingQuoteVersion,
-    crmActiveVersionNumber,
-    viewingVersionNumber,
-    pathname,
-    router,
-    searchParams,
-  ]);
 
   useEffect(() => {
     if (!isInternalMode || crmAudience) return;

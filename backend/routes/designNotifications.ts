@@ -503,6 +503,25 @@ function inboxBrowserWebSocketUrl(req: Request, ticket: string): string {
   return `${proto}://${host}${path}`;
 }
 
+let inboxUpstreamFailUntil = 0;
+let inboxUpstreamFailCount = 0;
+const INBOX_UPSTREAM_COOLDOWN_MS = 60_000;
+
+function noteInboxUpstreamFailure(err: unknown): void {
+  const msg = String((err as Error)?.message || err || "");
+  if (!msg.includes("400") && !msg.includes("Unexpected server response")) return;
+  inboxUpstreamFailCount += 1;
+  if (inboxUpstreamFailCount >= 3) {
+    inboxUpstreamFailUntil = Date.now() + INBOX_UPSTREAM_COOLDOWN_MS;
+    inboxUpstreamFailCount = 0;
+    console.warn("[notify] inbox upstream cooling down 60s after repeated 400s");
+  }
+}
+
+function inboxUpstreamIsCoolingDown(): boolean {
+  return Date.now() < inboxUpstreamFailUntil;
+}
+
 /** Browser talks to this API over WSS; we forward to NotifyProject over ws://. */
 export function attachInboxWebSocketProxy(server: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
@@ -692,6 +711,17 @@ export function registerInboxRoutes(app: Application, authResolver?: InboxAuthRe
       res.setHeader("X-Accel-Buffering", "no");
       if (typeof res.flushHeaders === "function") res.flushHeaders();
 
+      if (inboxUpstreamIsCoolingDown()) {
+        const heartbeat = setInterval(() => {
+          if (!res.writableEnded) res.write(": ping\n\n");
+        }, 20000);
+        req.on("close", () => {
+          clearInterval(heartbeat);
+          if (!res.writableEnded) res.end();
+        });
+        return;
+      }
+
       const target = `${notifyUpstreamWebSocketBase()}/v1/design/inbox/ws?ticket=${encodeURIComponent(ticketJson.ticket)}`;
       const upstream = new WebSocket(target);
       let closed = false;
@@ -717,6 +747,7 @@ export function registerInboxRoutes(app: Application, authResolver?: InboxAuthRe
       };
 
       upstream.on("open", () => {
+        inboxUpstreamFailCount = 0;
         writeEvent(JSON.stringify({ type: "inbox_stream_open" }));
       });
       upstream.on("message", (data) => {
@@ -724,6 +755,7 @@ export function registerInboxRoutes(app: Application, authResolver?: InboxAuthRe
         writeEvent(text);
       });
       upstream.on("error", (err) => {
+        noteInboxUpstreamFailure(err);
         console.warn("[notify] inbox stream upstream error", (err as Error)?.message || err);
         cleanup();
       });

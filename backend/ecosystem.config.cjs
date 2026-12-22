@@ -22,15 +22,19 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: "800M",
+      // 800M was killing the API under concurrent board/queue load even after
+      // the EC2 RAM increase — PM2 restarts look like a logout / shutdown.
+      max_memory_restart: "2500M",
       env: {
         PORT: 3001,
         TS_NODE_TRANSPILE_ONLY: "1",
+        NODE_OPTIONS: "--max-old-space-size=2048",
       },
       env_production: {
         NODE_ENV: "production",
         PORT: 3001,
         TS_NODE_TRANSPILE_ONLY: "1",
+        NODE_OPTIONS: "--max-old-space-size=2048",
       },
     },
   ],
