@@ -2984,32 +2984,38 @@ SELECT ranked.*
  ORDER BY ${orderBy}
  LIMIT ${limit}`;
 
+  const runBoardQuery = async (sql: string, values: unknown[]): Promise<Record<string, unknown>[]> => {
+    try {
+      const [boardRows] = await pool.query(sql, values);
+      return boardRows as Record<string, unknown>[];
+    } catch (err) {
+      console.warn("[lead-meetings] board query skipped", err);
+      return [];
+    }
+  };
+
   let rows: Record<string, unknown>[] = [];
   if (opts?.leadId) {
-    const [leadRows] = await pool.query({
-      timeout: 12_000,
-      sql: boardSelectDeduped(
+    rows = await runBoardQuery(
+      boardSelectDeduped(
         "",
         "ranked.meetingDate ASC, ranked.meetingTime ASC, ranked.id ASC",
         BOARD_ROW_SOFT_CAP,
       ),
-      values: queryParams,
-    });
-    rows = leadRows as Record<string, unknown>[];
+      queryParams,
+    );
   } else {
     const upcomingFrom = fromIso > todayIso ? fromIso : todayIso;
     let upcoming: Record<string, unknown>[] = [];
     if (upcomingFrom <= toIso) {
-      const [upcomingRows] = await pool.query({
-        timeout: 12_000,
-        sql: boardSelectDeduped(
+      upcoming = await runBoardQuery(
+        boardSelectDeduped(
           "AND m.meeting_date >= ?",
           "ranked.meetingDate ASC, ranked.meetingTime ASC, ranked.id ASC",
           BOARD_ROW_SOFT_CAP,
         ),
-        values: [...queryParams, upcomingFrom],
-      });
-      upcoming = upcomingRows as Record<string, unknown>[];
+        [...queryParams, upcomingFrom],
+      );
     }
 
     const pastCap = Math.max(0, BOARD_ROW_SOFT_CAP - upcoming.length);
@@ -3018,16 +3024,14 @@ SELECT ranked.*
       const pastTo = addDaysIso(todayIso, -1);
       const pastEnd = pastTo < toIso ? pastTo : toIso;
       if (fromIso <= pastEnd) {
-        const [pastRows] = await pool.query({
-          timeout: 12_000,
-          sql: boardSelectDeduped(
+        past = await runBoardQuery(
+          boardSelectDeduped(
             "AND m.meeting_date <= ?",
             "ranked.meetingDate DESC, ranked.meetingTime DESC, ranked.id DESC",
             pastCap,
           ),
-          values: [...queryParams, pastEnd],
-        });
-        past = pastRows as Record<string, unknown>[];
+          [...queryParams, pastEnd],
+        );
       }
     }
     rows = [...upcoming, ...past];

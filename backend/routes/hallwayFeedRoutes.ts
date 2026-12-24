@@ -189,10 +189,21 @@ export function registerHallwayFeedRoutes(app: Express, deps: HallwayFeedDeps): 
 
       if (canAccessMeetingBoard(role) || role.includes("sales")) {
         const vis = await meetingDesignerIds(pool, user, scope);
-        const meetings = await listLeadMeetings(
-          pool,
-          vis.all ? undefined : { designerIds: vis.designerIds.length ? vis.designerIds : [-1] },
-        );
+        let meetings: Awaited<ReturnType<typeof listLeadMeetings>> = [];
+        try {
+          meetings = await listLeadMeetings(
+            pool,
+            vis.all
+              ? { fromIso: dateYmd, toIso: dateYmd }
+              : {
+                  designerIds: vis.designerIds.length ? vis.designerIds : [-1],
+                  fromIso: dateYmd,
+                  toIso: dateYmd,
+                },
+          );
+        } catch (meetErr) {
+          console.warn("[hallway/today] meetings skipped", meetErr);
+        }
 
         for (const m of meetings as Record<string, unknown>[]) {
           const mDate = String(m.meetingDate || "").slice(0, 10);

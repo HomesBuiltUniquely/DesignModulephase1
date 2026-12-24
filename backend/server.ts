@@ -24903,11 +24903,17 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
     let inflight = meetingBoardInflight.get(cacheKey);
     if (!inflight) {
       inflight = (async () => {
-        const meetings = await listLeadMeetings(pool, {
-          ...(scope.all ? {} : { designerIds: scope.userIds }),
-          ...(fromIso ? { fromIso } : {}),
-          ...(toIso ? { toIso } : {}),
-        });
+        let meetings: Awaited<ReturnType<typeof listLeadMeetings>> = [];
+        try {
+          meetings = await listLeadMeetings(pool, {
+            ...(scope.all ? {} : { designerIds: scope.userIds }),
+            ...(fromIso ? { fromIso } : {}),
+            ...(toIso ? { toIso } : {}),
+          });
+        } catch (meetErr) {
+          console.error("[meeting-board] client meetings failed", meetErr);
+          meetings = [];
+        }
         const clientMs = Date.now() - startedAt;
 
         let personal: Record<string, unknown>[] = [];
@@ -24958,7 +24964,10 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
           `[meeting-board] scheduled list ready in ${Date.now() - startedAt}ms (client=${meetings.length}, personal=${personal.length}, clientMs=${clientMs})`,
         );
         return body;
-      })();
+      })().catch((err) => {
+        console.error("[meeting-board] inflight failed", err);
+        return { meetings: [] as Record<string, unknown>[], personalWarning: "Meeting board timed out." };
+      });
       meetingBoardInflight.set(cacheKey, inflight);
       void inflight.finally(() => {
         if (meetingBoardInflight.get(cacheKey) === inflight) meetingBoardInflight.delete(cacheKey);
