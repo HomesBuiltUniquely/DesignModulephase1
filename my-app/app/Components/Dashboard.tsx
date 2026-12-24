@@ -519,6 +519,7 @@ export default function Dashboard() {
     useEffect(() => {
         if (!sessionId || isDqcUser) return;
         if (isSelected !== SideDashboard.Pre_10) return;
+        if (queueFetched && projects.length > 0) return;
         let cancelled = false;
         const headers: Record<string, string> = {};
         if (sessionId) headers.Authorization = `Bearer ${sessionId}`;
@@ -533,7 +534,7 @@ export default function Dashboard() {
         return () => {
             cancelled = true;
         };
-    }, [isSelected, sessionId, isDqcUser, setProjects, setQueueFetched]);
+    }, [isSelected, sessionId, isDqcUser, queueFetched, projects.length, setProjects, setQueueFetched]);
 
     const [showDelayedOnly, setShowDelayedOnly] = useState(false);
     const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
@@ -999,9 +1000,11 @@ export default function Dashboard() {
                     );
                 }
             }
-            await refreshQueue();
+            setGetQuoteLeadId(null);
+            void refreshQueue();
         } catch (err) {
             setBulkAssignMessage(err instanceof Error ? err.message : "Get quote failed");
+            setGetQuoteLeadId(null);
         } finally {
             setGetQuoteLeadId(null);
         }

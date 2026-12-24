@@ -20465,67 +20465,22 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     const baseList = (rows as any[])
       .map((r) => {
         payloadByLeadId.set(r.id, null);
-        const payloadRoot = parseLeadPayloadObject(null);
-        const formData =
-          payloadRoot.formData && typeof payloadRoot.formData === "object"
-            ? (payloadRoot.formData as Record<string, unknown>)
-            : {};
-        const form =
-          payloadRoot.form && typeof payloadRoot.form === "object"
-            ? (payloadRoot.form as Record<string, unknown>)
-            : {};
-        const intake = extractLeadIntakeViewFromPayload(payloadRoot);
-        const designerNameFromPayload = pickTrimmedString(
-          formData.designer_name,
-          payloadRoot.designer_name,
-          payloadRoot.designerName,
-        );
-        const experienceCenter =
-          pickTrimmedString(payloadRoot.experience_center, form.experience_center) || null;
-        const financeRaw = payloadRoot.sales_closure_finance_approved;
-        const financeApprovedRaw =
-          financeRaw == null || financeRaw === ""
-            ? null
-            : String(financeRaw);
         const { designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
         const desBranch = toBranchCode(designerBranchRaw) || null;
-        const fallbackBranch = toBranchCode(experienceCenter) || null;
-        const projectBranch = (r.assigned_designer_id ? desBranch : (desBranch || fallbackBranch)) || null;
+        const projectBranch = desBranch;
         return {
           ...rest,
-          financeApprovedRaw,
+          financeApprovedRaw: null,
           isOnHold: !!r.isOnHold,
-          designerName: r.userDesignerName || designerNameFromPayload || null,
+          designerName: r.userDesignerName || null,
           designerBranch: desBranch,
-          fallbackBranch,
+          fallbackBranch: null,
           projectBranch,
           branch: projectBranch,
           projectManagerName: r.projectManagerName ?? null,
-          experienceCenter,
-          appointmentDate: intake.appointmentDate,
-          appointmentSlot: intake.appointmentSlot,
-          scheduledMeetingDate: intake.scheduledMeetingDate,
-          scheduledMeetingSlot: intake.scheduledMeetingSlot,
-          designScheduledMeetingUpdatedAt: intake.designScheduledMeetingUpdatedAt,
-          meetingWizLastCompleted: intake.meetingWizLastCompleted,
-          intakeCustomerName: intake.intakeCustomerName,
-          intakeConfiguration: intake.intakeConfiguration,
-          intakeNotes: intake.intakeNotes,
-          intakeBudget: intake.intakeBudget,
-          intakeLanguage: intake.intakeLanguage,
-          intakeBookingType: intake.intakeBookingType,
-          intakePropertyLocation: intake.intakePropertyLocation,
-          intakeMeetingType: intake.intakeMeetingType,
-          floorPlanPublicLink: intake.floorPlanPublicLink,
-          floorPlans: intake.floorPlans,
-          salesExecutive: intake.salesExecutive,
-          intakePincode: intake.pincode,
-          intakeLeadSource: intake.leadSource,
-          intakePossessionDate: intake.possessionDate,
-          intakeAltPhone: intake.altPhone,
-          configScopeSummary: intake.configScopeSummary,
-          experienceSummary: intake.experienceSummary,
-          decisionSummary: intake.decisionSummary,
+          experienceCenter: null,
+          appointmentDate: null,
+          appointmentSlot: null,
         };
       });
 
@@ -20604,7 +20559,10 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
           holdPeriods: holdPeriodsByLead.get(l.id) ?? [],
           holdResumeAt: l.isOnHold && resumeAt && !Number.isNaN(resumeAt.getTime()) ? resumeAt.toISOString() : null,
         },
-        taskCompletions: comps,
+        taskCompletions: comps.map((c) => ({
+          milestoneIndex: c.milestoneIndex,
+          taskName: c.taskName,
+        })),
       };
     });
 
