@@ -20420,12 +20420,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       }
       if (fullLeadQueueSlot) {
         try {
-          const shared = await Promise.race([
-            fullLeadQueueSlot.promise,
-            new Promise<never>((_, reject) => {
-              setTimeout(() => reject(new Error("Lead queue is still building")), 8_000);
-            }),
-          ]);
+          const shared = await fullLeadQueueSlot.promise;
           return res.json(await finalizeLeadQueueList(shared, req, user, role));
         } catch {
           if (fullLeadQueueCache) {
@@ -20446,7 +20441,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     }
 
     const [rows] = await pool.query({
-      timeout: 8_000,
+      timeout: 25_000,
       sql: `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
               l.contact_no as contactNo, l.client_email as clientEmail,
               l.is_on_hold as isOnHold, l.resume_at as resumeAt,
@@ -20645,8 +20640,11 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
         ? String((err as { sqlMessage?: unknown }).sqlMessage)
         : null;
     if (code === "ETIMEDOUT" || code === "PROTOCOL_SEQUENCE_TIMEOUT" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
+      if (fullLeadQueueCache) {
+        return res.json(fullLeadQueueCache.list);
+      }
       return res.status(503).json({
-        message: "Database connection failed. Create env.sh with DB_* and run: source env.sh && pm2 restart backend --update-env",
+        message: "Lead list timed out. Retry in a few seconds.",
         code,
       });
     }
