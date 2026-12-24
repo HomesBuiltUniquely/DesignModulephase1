@@ -270,7 +270,8 @@ const pool = mysql.createPool({
   idleTimeout: 60_000,
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
-  connectTimeout: 60000,
+  connectTimeout: 8_000,
+  queueLimit: 80,
 });
 
 notify.initPool(pool);
@@ -20340,7 +20341,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     const user = await getUserFromSession(req);
     if (!user) return res.status(401).json({ message: "Unauthorized" });
     const role = (user?.role ?? "").toLowerCase();
-    await sweepDueQueueHolds(now);
+    void sweepDueQueueHolds(now);
 
     if (queueType === "d2") {
       const canD2Queue =
@@ -20419,13 +20420,20 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
         return res.json(await finalizeLeadQueueList(fullLeadQueueCache.list, req, user, role));
       }
       if (fullLeadQueueSlot) {
-        const shared = await Promise.race([
-          fullLeadQueueSlot.promise,
-          new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error("Lead queue is still building")), 20_000);
-          }),
-        ]);
-        return res.json(await finalizeLeadQueueList(shared, req, user, role));
+        try {
+          const shared = await Promise.race([
+            fullLeadQueueSlot.promise,
+            new Promise<never>((_, reject) => {
+              setTimeout(() => reject(new Error("Lead queue is still building")), 8_000);
+            }),
+          ]);
+          return res.json(await finalizeLeadQueueList(shared, req, user, role));
+        } catch {
+          if (fullLeadQueueCache) {
+            return res.json(await finalizeLeadQueueList(fullLeadQueueCache.list, req, user, role));
+          }
+          return res.status(503).json({ message: "Lead queue is still building. Retry shortly." });
+        }
       }
       let resolveBuild: (list: any[]) => void = () => {};
       let rejectBuild: (err: unknown) => void = () => {};
@@ -20439,7 +20447,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     }
 
     const [rows] = await pool.query({
-      timeout: 20_000,
+      timeout: 8_000,
       sql: `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
               l.contact_no as contactNo, l.client_email as clientEmail,
               l.is_on_hold as isOnHold, l.resume_at as resumeAt,
@@ -20527,98 +20535,17 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
         };
       });
 
-    // Enrich CRM Pre 10% meeting progress + backfill meetingWizLastCompleted so Start Meeting
-    // hides on the Pre 10% dashboard after End Meeting / Meeting Successful (not only on the board).
+    let completionRows: unknown = [];
     try {
-      const allLeadIds = (baseList as { id: number }[])
-        .map((l) => Number(l.id))
-        .filter((id) => Number.isFinite(id) && id > 0);
-      if (allLeadIds.length > 0) {
-        const placeholders = allLeadIds.map(() => "?").join(",");
-        const [crmRows] = await pool.query(
-          `SELECT m.lead_id AS leadId,
-                  m.progress AS progress,
-                  DATE_FORMAT(m.meeting_date, '%Y-%m-%d') AS meetingDate,
-                  COALESCE(m.is_drr_revisit, 0) AS isDrrRevisit,
-                  m.ended_at AS endedAt,
-                  m.updated_at AS updatedAt
-             FROM lead_meetings m
-            WHERE m.source = 'crm'
-              AND m.meeting_status <> 'cancelled'
-              AND m.lead_id IN (${placeholders})
-            ORDER BY m.meeting_date DESC, m.id DESC`,
-          allLeadIds,
-        );
-        const crmByLead = new Map<
-          number,
-          {
-            progress: string;
-            meetingDate: string;
-            isDrr: boolean;
-            at: string;
-          }
-        >();
-        for (const row of crmRows as {
-          leadId: number;
-          progress?: string;
-          meetingDate?: string;
-          isDrrRevisit?: number | boolean | string | null;
-          endedAt?: Date | string | null;
-          updatedAt?: Date | string | null;
-        }[]) {
-          const leadId = Number(row.leadId);
-          if (!Number.isFinite(leadId) || crmByLead.has(leadId)) continue;
-          const atRaw = row.endedAt || row.updatedAt || new Date();
-          const at = atRaw instanceof Date ? atRaw.toISOString() : new Date(String(atRaw)).toISOString();
-          crmByLead.set(leadId, {
-            progress: String(row.progress || "scheduled"),
-            meetingDate: String(row.meetingDate || at).slice(0, 10),
-            isDrr: row.isDrrRevisit === true || Number(row.isDrrRevisit) === 1,
-            at,
-          });
-        }
-        for (const lead of baseList as {
-          id: number;
-          meetingWizLastCompleted?: { at: string; meetingDate: string } | null;
-          crmMeetingProgress?: string | null;
-          crmMeetingDate?: string | null;
-          crmMeetingIsDrr?: boolean;
-          appointmentDate?: string | null;
-        }[]) {
-          const crm = crmByLead.get(Number(lead.id));
-          if (!crm) continue;
-          lead.crmMeetingProgress = crm.progress;
-          lead.crmMeetingDate = crm.meetingDate;
-          lead.crmMeetingIsDrr = crm.isDrr;
-          // Prefer CRM appointment day when missing so Start gating matches Meeting Management.
-          if (!lead.appointmentDate) lead.appointmentDate = crm.meetingDate;
-          if (
-            !lead.meetingWizLastCompleted &&
-            (crm.progress === "completed" ||
-              crm.progress === "meeting_never_happened" ||
-              crm.progress === "meeting_abandoned")
-          ) {
-            lead.meetingWizLastCompleted = { at: crm.at, meetingDate: crm.meetingDate };
-          }
-        }
-      }
-    } catch (wizBackfillErr) {
-      console.error("[leads-list] CRM meeting progress enrichment failed", wizBackfillErr);
+      const [compRows] = await pool.query({
+        timeout: 6_000,
+        sql: `SELECT lead_id as leadId, milestone_index as milestoneIndex, task_name as taskName, completed_at as completedAt
+              FROM lead_task_completions`,
+      });
+      completionRows = compRows;
+    } catch (compErr) {
+      console.warn("[leads-queue] completions skipped", compErr);
     }
-
-    // Enrich with current milestone (from task completions) for Design Phase dashboard
-    const completionLeadIds = (baseList as { id: number }[])
-      .map((l) => Number(l.id))
-      .filter((id) => Number.isFinite(id) && id > 0);
-    const [completionRows] =
-      completionLeadIds.length > 0
-        ? await pool.query(
-            `SELECT lead_id as leadId, milestone_index as milestoneIndex, task_name as taskName, completed_at as completedAt
-             FROM lead_task_completions
-             WHERE lead_id IN (${completionLeadIds.map(() => "?").join(",")})`,
-            completionLeadIds,
-          )
-        : [[]];
     const compList = completionRows as {
       leadId: number;
       milestoneIndex: number;
@@ -20638,17 +20565,21 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       });
       completionsByLead.set(c.leadId, arr);
     }
-    const [d1AnchorRows] = await pool.query(
-      `SELECT lead_id as leadId, MIN(created_at) as sentAt FROM lead_d1_assignments GROUP BY lead_id`,
-    );
+    let d1AnchorRows: { leadId: number; sentAt?: Date | string }[] = [];
+    try {
+      const [d1Rows] = await pool.query({
+        timeout: 5_000,
+        sql: `SELECT lead_id as leadId, MIN(created_at) as sentAt FROM lead_d1_assignments GROUP BY lead_id`,
+      });
+      d1AnchorRows = d1Rows as { leadId: number; sentAt?: Date | string }[];
+    } catch (d1Err) {
+      console.warn("[leads-queue] d1 anchors skipped", d1Err);
+    }
     const d1SentByLead = new Map<number, string>();
-    for (const row of d1AnchorRows as { leadId: number; sentAt?: Date | string }[]) {
+    for (const row of d1AnchorRows) {
       if (row.sentAt) d1SentByLead.set(row.leadId, new Date(row.sentAt).toISOString());
     }
-    const holdPeriodsByLead = await listLeadHoldPeriodsByLeadIds(
-      pool,
-      baseList.map((l: { id: number }) => l.id),
-    );
+    const holdPeriodsByLead = new Map<number, { startedAt: string; endedAt: string | null }[]>();
     let enrichedList = baseList.map((l: any) => {
       let comps = completionsByLead.get(l.id) ?? [];
       // Auto-complete KT TRANSFER for existing projects that have already started on other milestones.
