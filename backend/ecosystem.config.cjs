@@ -1,22 +1,20 @@
 /**
  * PM2 process manager config for EC2.
- * Install: npm i -g pm2
+ * Start:  cd backend && source env.sh && pm2 start ecosystem.config.cjs --env production --update-env
  *
- * Start (ts-node, no build):  cd backend && PORT=3001 pm2 start ecosystem.config.cjs
- * Or use compiled JS (recommended):  npm run build && PORT=3001 pm2 start ecosystem.config.cjs
- *   Then change script below to "dist/server.js", interpreter to "node", remove interpreter_args.
- *
- * Logs:    pm2 logs
- * Restart: pm2 restart backend
+ * Logs:    pm2 logs backend
+ * Restart: pm2 restart backend --update-env
  * Stop:    pm2 stop backend
  */
+const path = require("path");
+
 module.exports = {
   apps: [
     {
       name: "backend",
-      script: "server.ts",
-      interpreter: "node_modules/.bin/ts-node",
-      interpreter_args: "--transpile-only",
+      script: path.join(__dirname, "server.ts"),
+      interpreter: "node",
+      interpreter_args: "-r ts-node/register/transpile-only",
       cwd: __dirname,
       instances: 1,
       autorestart: true,
@@ -25,8 +23,6 @@ module.exports = {
       listen_timeout: 30000,
       kill_timeout: 8000,
       watch: false,
-      // 800M was killing the API under concurrent board/queue load even after
-      // the EC2 RAM increase — PM2 restarts look like a logout / shutdown.
       max_memory_restart: "2500M",
       env: {
         PORT: 3001,
