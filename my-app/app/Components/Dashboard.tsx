@@ -249,7 +249,7 @@ const API = getApiBase();
 async function fetchLeadsQueue(headers: Record<string, string>) {
     const res = await fetch(`${API}/api/leads/queue`, {
         headers,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(45_000),
     });
     const data = await res.json().catch(() => null);
     return { res, data };
@@ -337,29 +337,35 @@ export default function Dashboard() {
         (user?.role || "").toLowerCase() === "design_manager";
 
     // Fetch leads queue once per session — keep cache when leaving a project and coming Back.
+    const [queueRetry, setQueueRetry] = useState(0);
     useEffect(() => {
         if (!sessionId || queueFetched) return;
         let cancelled = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
         const headers: Record<string, string> = {};
         if (sessionId) headers["Authorization"] = `Bearer ${sessionId}`;
         const url = isDqcUser ? `${API}/api/leads/dqc-queue` : `${API}/api/leads/queue`;
-        fetch(url, { headers, signal: AbortSignal.timeout(20_000) })
+        fetch(url, { headers, signal: AbortSignal.timeout(45_000) })
             .then((res) => res.text().then((t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } }))
             .then((data) => {
                 if (cancelled) return;
                 if (isDqcUser && Array.isArray(data)) setDqcProjects([...data].sort((a, b) => b.id - a.id));
                 else if (!isDqcUser && Array.isArray(data)) setProjects([...data].sort((a, b) => b.id - a.id));
-                setQueueFetched(true);
+                if (Array.isArray(data)) setQueueFetched(true);
+                else if (queueRetry < 5) {
+                    retryTimer = setTimeout(() => setQueueRetry((n) => n + 1), 3000);
+                }
             })
             .catch(() => {
-                if (!cancelled) {
-                    if (isDqcUser) setDqcProjects([]);
-                    else setProjects([]);
-                    setQueueFetched(true);
+                if (!cancelled && queueRetry < 5) {
+                    retryTimer = setTimeout(() => setQueueRetry((n) => n + 1), 3000);
                 }
             });
-        return () => { cancelled = true; };
-    }, [sessionId, isDqcUser, queueFetched, setDqcProjects, setProjects, setQueueFetched]);
+        return () => {
+            cancelled = true;
+            if (retryTimer) clearTimeout(retryTimer);
+        };
+    }, [sessionId, isDqcUser, queueFetched, queueRetry, setDqcProjects, setProjects, setQueueFetched]);
 
     // Branch dropdown is hidden for Design Managers (since they only manage their own branch/team).
     const showBranchFilter =
@@ -516,7 +522,7 @@ export default function Dashboard() {
         let cancelled = false;
         const headers: Record<string, string> = {};
         if (sessionId) headers.Authorization = `Bearer ${sessionId}`;
-        fetch(`${API}/api/leads/queue`, { headers, signal: AbortSignal.timeout(20_000) })
+        fetch(`${API}/api/leads/queue`, { headers, signal: AbortSignal.timeout(45_000) })
             .then((res) => res.json().catch(() => null))
             .then((data) => {
                 if (cancelled || !Array.isArray(data)) return;

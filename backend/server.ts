@@ -20450,28 +20450,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
               l.assigned_project_manager_id,
               u.name as userDesignerName,
               COALESCE(NULLIF(TRIM(u.branch), ''), NULLIF(TRIM(dm.branch), '')) AS designerBranchRaw,
-              pm.name as projectManagerName,
-              CASE
-                WHEN l.payload IS NULL OR JSON_VALID(l.payload) = 0 THEN NULL
-                WHEN CHAR_LENGTH(l.payload) > 120000 THEN NULL
-                ELSE JSON_REMOVE(
-                  l.payload,
-                  '$.quoteOptionsData',
-                  '$.optionDetails',
-                  '$.option_details',
-                  '$.quoteOptions',
-                  '$.rooms',
-                  '$.lineItems',
-                  '$.data',
-                  '$.Data',
-                  '$.prolanceQuote',
-                  '$.hubQuote',
-                  '$.dqcSubmission',
-                  '$.dqc2Submission',
-                  '$.quotation',
-                  '$.quoteSnapshot'
-                )
-              END AS leadPayloadRaw
+              pm.name as projectManagerName
        FROM leads l
        LEFT JOIN users u ON u.id = l.assigned_designer_id
        LEFT JOIN users dm ON dm.id = u.design_manager_id
@@ -20483,8 +20462,8 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     const payloadByLeadId = new Map<number, unknown>();
     const baseList = (rows as any[])
       .map((r) => {
-        payloadByLeadId.set(r.id, r.leadPayloadRaw);
-        const payloadRoot = parseLeadPayloadObject(r.leadPayloadRaw);
+        payloadByLeadId.set(r.id, null);
+        const payloadRoot = parseLeadPayloadObject(null);
         const formData =
           payloadRoot.formData && typeof payloadRoot.formData === "object"
             ? (payloadRoot.formData as Record<string, unknown>)
@@ -20506,7 +20485,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
           financeRaw == null || financeRaw === ""
             ? null
             : String(financeRaw);
-        const { leadPayloadRaw: _omitPayload, designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
+        const { designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
         const desBranch = toBranchCode(designerBranchRaw) || null;
         const fallbackBranch = toBranchCode(experienceCenter) || null;
         const projectBranch = (r.assigned_designer_id ? desBranch : (desBranch || fallbackBranch)) || null;
