@@ -246,6 +246,15 @@ function getPaginationRange(current: number, total: number): (number | "ellipsis
 
 const API = getApiBase();
 
+async function fetchLeadsQueue(headers: Record<string, string>) {
+    const res = await fetch(`${API}/api/leads/queue`, {
+        headers,
+        signal: AbortSignal.timeout(20_000),
+    });
+    const data = await res.json().catch(() => null);
+    return { res, data };
+}
+
 function projectIsDelayed(row: LeadshipTypes): boolean {
     if (row.isOnHold || isCancelledLead(row)) return false;
     const completions = buildTaskCompletionMap(row.taskCompletions ?? []);
@@ -334,7 +343,7 @@ export default function Dashboard() {
         const headers: Record<string, string> = {};
         if (sessionId) headers["Authorization"] = `Bearer ${sessionId}`;
         const url = isDqcUser ? `${API}/api/leads/dqc-queue` : `${API}/api/leads/queue`;
-        fetch(url, { headers })
+        fetch(url, { headers, signal: AbortSignal.timeout(20_000) })
             .then((res) => res.text().then((t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } }))
             .then((data) => {
                 if (cancelled) return;
@@ -507,7 +516,7 @@ export default function Dashboard() {
         let cancelled = false;
         const headers: Record<string, string> = {};
         if (sessionId) headers.Authorization = `Bearer ${sessionId}`;
-        fetch(`${API}/api/leads/queue`, { headers })
+        fetch(`${API}/api/leads/queue`, { headers, signal: AbortSignal.timeout(20_000) })
             .then((res) => res.json().catch(() => null))
             .then((data) => {
                 if (cancelled || !Array.isArray(data)) return;
@@ -1010,8 +1019,7 @@ export default function Dashboard() {
     const refreshQueue = async () => {
         const headers: Record<string, string> = {};
         if (sessionId) headers.Authorization = `Bearer ${sessionId}`;
-        const res = await fetch(`${API}/api/leads/queue`, { headers });
-        const data = await res.json().catch(() => null);
+        const { res, data } = await fetchLeadsQueue(headers);
         if (res.ok && Array.isArray(data)) setProjects([...data].sort((a, b) => b.id - a.id));
     };
 
@@ -1236,8 +1244,7 @@ export default function Dashboard() {
             // Refresh dashboard queue after successful import.
             const headers: Record<string, string> = {};
             if (sessionId) headers["Authorization"] = `Bearer ${sessionId}`;
-            const qRes = await fetch(`${API}/api/leads/queue`, { headers });
-            const qData = await qRes.json().catch(() => null);
+            const { res: qRes, data: qData } = await fetchLeadsQueue(headers);
             if (qRes.ok && Array.isArray(qData)) setProjects([...qData].sort((a, b) => b.id - a.id));
         } catch (err: unknown) {
             setImportMessage(err instanceof Error ? err.message : "Import failed");

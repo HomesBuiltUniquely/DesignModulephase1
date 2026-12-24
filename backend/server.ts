@@ -20331,6 +20331,7 @@ async function finalizeLeadQueueList(
 
 app.get("/api/leads/queue", async (req: Request, res: Response) => {
   const now = new Date();
+  const queueStartedAt = Date.now();
   const queueType = (req.query.type as string) || "d1";
   // Large JSON — ask nginx not to buffer (avoids ERR_CONTENT_LENGTH_MISMATCH on proxy_temp)
   res.setHeader("X-Accel-Buffering", "no");
@@ -20418,7 +20419,12 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
         return res.json(await finalizeLeadQueueList(fullLeadQueueCache.list, req, user, role));
       }
       if (fullLeadQueueSlot) {
-        const shared = await fullLeadQueueSlot.promise;
+        const shared = await Promise.race([
+          fullLeadQueueSlot.promise,
+          new Promise<never>((_, reject) => {
+            setTimeout(() => reject(new Error("Lead queue is still building")), 20_000);
+          }),
+        ]);
         return res.json(await finalizeLeadQueueList(shared, req, user, role));
       }
       let resolveBuild: (list: any[]) => void = () => {};
@@ -20432,8 +20438,9 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       ownsFullLeadQueueBuild = true;
     }
 
-    const [rows] = await pool.query(
-      `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
+    const [rows] = await pool.query({
+      timeout: 20_000,
+      sql: `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
               l.contact_no as contactNo, l.client_email as clientEmail,
               l.is_on_hold as isOnHold, l.resume_at as resumeAt,
               l.create_at as createAt, l.update_at as updateAt,
@@ -20444,15 +20451,35 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
               u.name as userDesignerName,
               COALESCE(NULLIF(TRIM(u.branch), ''), NULLIF(TRIM(dm.branch), '')) AS designerBranchRaw,
               pm.name as projectManagerName,
-              l.payload AS leadPayloadRaw
+              CASE
+                WHEN l.payload IS NULL OR JSON_VALID(l.payload) = 0 THEN NULL
+                WHEN CHAR_LENGTH(l.payload) > 120000 THEN NULL
+                ELSE JSON_REMOVE(
+                  l.payload,
+                  '$.quoteOptionsData',
+                  '$.optionDetails',
+                  '$.option_details',
+                  '$.quoteOptions',
+                  '$.rooms',
+                  '$.lineItems',
+                  '$.data',
+                  '$.Data',
+                  '$.prolanceQuote',
+                  '$.hubQuote',
+                  '$.dqcSubmission',
+                  '$.dqc2Submission',
+                  '$.quotation',
+                  '$.quoteSnapshot'
+                )
+              END AS leadPayloadRaw
        FROM leads l
        LEFT JOIN users u ON u.id = l.assigned_designer_id
        LEFT JOIN users dm ON dm.id = u.design_manager_id
        LEFT JOIN users pm ON pm.id = l.assigned_project_manager_id
        ${queueWhereSql}
        ORDER BY l.id ASC`,
-      queueWhereParams,
-    );
+      values: queueWhereParams,
+    });
     const payloadByLeadId = new Map<number, unknown>();
     const baseList = (rows as any[])
       .map((r) => {
@@ -20685,6 +20712,12 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       slot?.resolve(enrichedList);
     }
 
+    const queueMs = Date.now() - queueStartedAt;
+    if (queueMs > 2500) {
+      console.warn(
+        `[leads-queue] slow ${queueMs}ms rows=${enrichedList.length} fullScan=${isFullScan} role=${role}`,
+      );
+    }
     return res.json(await finalizeLeadQueueList(enrichedList, req, user, role));
   } catch (err) {
     if (ownsFullLeadQueueBuild) {
@@ -20702,7 +20735,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       err && typeof err === "object" && "sqlMessage" in err
         ? String((err as { sqlMessage?: unknown }).sqlMessage)
         : null;
-    if (code === "ETIMEDOUT" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
+    if (code === "ETIMEDOUT" || code === "PROTOCOL_SEQUENCE_TIMEOUT" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
       return res.status(503).json({
         message: "Database connection failed. Create env.sh with DB_* and run: source env.sh && pm2 restart backend --update-env",
         code,
@@ -25069,7 +25102,12 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
       console.log(`[meeting-board] scheduled list coalesced in-flight key=${cacheKey}`);
     }
 
-    const body = await inflight;
+    const body = await Promise.race([
+      inflight,
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("Meeting board timed out")), 18_000);
+      }),
+    ]);
     return res.json(body);
   } catch (err) {
     console.error("scheduled meetings list error", err);
