@@ -15,12 +15,15 @@ module.exports = {
     {
       name: "backend",
       script: "server.ts",
-      interpreter: "npx",
-      // transpile-only: do not crash the API on TS type errors (e.g. broken AWS SDK types)
-      interpreter_args: "ts-node --transpile-only",
+      interpreter: "node_modules/.bin/ts-node",
+      interpreter_args: "--transpile-only",
       cwd: __dirname,
       instances: 1,
       autorestart: true,
+      exp_backoff_restart_delay: 2000,
+      min_uptime: "10s",
+      listen_timeout: 30000,
+      kill_timeout: 8000,
       watch: false,
       // 800M was killing the API under concurrent board/queue load even after
       // the EC2 RAM increase — PM2 restarts look like a logout / shutdown.

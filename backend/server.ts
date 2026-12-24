@@ -265,13 +265,19 @@ const pool = mysql.createPool({
   password: process.env.DB_PASSWORD || "Hubinterior2019",
   database: process.env.DB_NAME || "DesignMod",
   port: Number(process.env.DB_PORT || 3306),
-  connectionLimit: 40,
-  maxIdle: 16,
-  idleTimeout: 60_000,
+  connectionLimit: 12,
+  maxIdle: 8,
+  idleTimeout: 30_000,
   enableKeepAlive: true,
-  keepAliveInitialDelay: 0,
+  keepAliveInitialDelay: 10_000,
   connectTimeout: 8_000,
 });
+
+setInterval(() => {
+  pool.query("SELECT 1").catch((err) => {
+    console.warn("[mysql] keepalive failed", err);
+  });
+}, 20_000).unref();
 
 notify.initPool(pool);
 notify.registerInboxRoutes(app, async (req) => {
@@ -28167,5 +28173,8 @@ notify.attachInboxWebSocketProxy(server);
 
 server.on("error", (err) => {
   console.error("Server listen error:", err);
-  process.exit(1);
+  const code = err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : "";
+  if (code === "EADDRINUSE") {
+    console.error("Port 3001 is already in use. Wait for the old process to exit, then pm2 restart backend --update-env");
+  }
 });
