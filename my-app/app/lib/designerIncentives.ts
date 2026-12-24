@@ -62,7 +62,47 @@ export type WeightedStageCredit = {
   cleared: boolean;
   weightPct: number;
   weightedAmount: number;
+  /** When false, this part’s weighted credit is excluded for the selected fortnight only */
+  incentiveEligible?: boolean;
+  incentiveExclusionReason?: string | null;
+  incentiveExclusionUpdatedAt?: string | null;
+  incentiveExclusionUpdatedByName?: string | null;
 };
+
+export type IncentiveStageExclusionMeta = {
+  reason: string;
+  updatedAt: string;
+  updatedByName: string | null;
+};
+
+/** Eligibility override keys (CRM token vs booking split Part 1 UI buckets). */
+export type IncentiveEligibilityStageId =
+  | IncentiveWeightStageId
+  | "part1_crm_token";
+
+export type IncentiveStageExclusions = Partial<
+  Record<IncentiveEligibilityStageId, IncentiveStageExclusionMeta>
+>;
+
+/** DB legacy key: excluded all parts for the lead in that fortnight */
+export const INCENTIVE_ELIGIBILITY_ALL_STAGES = "__all__" as const;
+
+export const INCENTIVE_ELIGIBILITY_STAGE_IDS: IncentiveEligibilityStageId[] = [
+  "pre_d1_finance_10",
+  "part1_crm_token",
+  "post_dqc1_design_10",
+  "part3_forty_percent",
+];
+
+export function weightStageIdForPartFilter(
+  part: IncentiveWeightStageId | "part1_crm_token",
+): IncentiveEligibilityStageId {
+  return part;
+}
+
+export function part1EligibilityStageId(kind: Part1DisplayKind): IncentiveEligibilityStageId {
+  return kind === "token" ? "part1_crm_token" : "pre_d1_finance_10";
+}
 
 export type DealLedgerRow = {
   id: string;
@@ -880,15 +920,16 @@ export function summarizeWeightedBreakdown(deals: DealLedgerRow[]): WeightedReve
     totalDownsaleDeduction += d.downsaleDeduction;
     if (d.downsaleAmount > 0) dealsWithDownsale += 1;
     for (const s of d.stages) {
-      if (s.stageId === "pre_d1_finance_10" && s.cleared) {
+      if (!s.cleared || s.incentiveEligible === false) continue;
+      if (s.stageId === "pre_d1_finance_10") {
         preD1Weighted += s.weightedAmount;
         dealsWithPart1 += 1;
       }
-      if (s.stageId === "post_dqc1_design_10" && s.cleared) {
+      if (s.stageId === "post_dqc1_design_10") {
         postDqc1Weighted += s.weightedAmount;
         dealsWithPart2 += 1;
       }
-      if (s.stageId === "part3_forty_percent" && s.cleared) {
+      if (s.stageId === "part3_forty_percent") {
         part3Weighted += s.weightedAmount;
         dealsWithPart3 += 1;
       }
@@ -947,11 +988,37 @@ export type IncentiveDealInput = {
   activityDate: string;
   closureTime?: DealLedgerRow["closureTime"];
   part1DisplayKind?: Part1DisplayKind;
-  incentiveEligibleForCycle?: boolean;
-  incentiveExclusionReason?: string | null;
-  incentiveExclusionUpdatedAt?: string | null;
-  incentiveExclusionUpdatedByName?: string | null;
+  incentiveExcludedStages?: IncentiveStageExclusions;
 };
+
+function applyIncentiveStageExclusions(
+  stages: WeightedStageCredit[],
+  excluded: IncentiveStageExclusions | undefined,
+  part1DisplayKind: Part1DisplayKind,
+): WeightedStageCredit[] {
+  return stages.map((s) => {
+    let meta: IncentiveStageExclusionMeta | undefined;
+    if (s.stageId === "pre_d1_finance_10") {
+      meta = excluded?.[part1EligibilityStageId(part1DisplayKind)];
+    } else {
+      meta = excluded?.[s.stageId];
+    }
+    if (!meta) return { ...s, incentiveEligible: s.incentiveEligible !== false };
+    return {
+      ...s,
+      incentiveEligible: false,
+      incentiveExclusionReason: meta.reason,
+      incentiveExclusionUpdatedAt: meta.updatedAt,
+      incentiveExclusionUpdatedByName: meta.updatedByName,
+    };
+  });
+}
+
+function grossWeightedFromEligibleStages(stages: WeightedStageCredit[]): number {
+  return stages
+    .filter((st) => st.cleared && st.incentiveEligible !== false)
+    .reduce((sum, st) => sum + st.weightedAmount, 0);
+}
 
 function initialsFromName(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -1045,7 +1112,7 @@ export function buildIncentivesFromDealInputs(
         cumulativeCollectedTowardFortyPercent: d.cumulativeCollectedTowardFortyPercent,
         fortyPercentFinanceApproved: d.fortyPercentFinanceApproved,
       });
-      const stages = stagesRaw.map((s) => {
+      const stagesCredited = stagesRaw.map((s) => {
         const creditThisCycle =
           (s.stageId === "pre_d1_finance_10" && d.creditPart1InCycle) ||
           (s.stageId === "post_dqc1_design_10" && d.creditPart2InCycle) ||
@@ -1057,13 +1124,22 @@ export function buildIncentivesFromDealInputs(
           weightedAmount: 0,
         };
       });
-      const grossWeightedRevenue = stages.reduce((sum, st) => sum + st.weightedAmount, 0);
+      const stages = applyIncentiveStageExclusions(
+        stagesCredited,
+        d.incentiveExcludedStages,
+        d.part1DisplayKind ?? "booking",
+      );
+      const grossWeightedRevenue = grossWeightedFromEligibleStages(stages);
       const { downsaleAmount, downsaleDeduction, netWeighted } = computeDownsaleAdjustment(
         d.quotationAtFinanceApproval,
         d.quotationCurrent,
         grossWeightedRevenue,
       );
-      const contributionPct = stages.reduce((sum, st) => sum + (st.cleared ? st.weightPct : 0), 0);
+      const contributionPct = stages.reduce(
+        (sum, st) => sum + (st.cleared && st.incentiveEligible !== false ? st.weightPct : 0),
+        0,
+      );
+      const anyStageExcluded = stages.some((st) => st.cleared && st.incentiveEligible === false);
       return {
         id: d.id,
         customerName: d.customerName,
@@ -1081,16 +1157,15 @@ export function buildIncentivesFromDealInputs(
         incentive: 0,
         activityDate: d.activityDate,
         part1DisplayKind: d.part1DisplayKind ?? "booking",
-        incentiveEligibleForCycle: d.incentiveEligibleForCycle !== false,
-        incentiveExclusionReason: d.incentiveExclusionReason ?? null,
-        incentiveExclusionUpdatedAt: d.incentiveExclusionUpdatedAt ?? null,
-        incentiveExclusionUpdatedByName: d.incentiveExclusionUpdatedByName ?? null,
+        incentiveEligibleForCycle: !anyStageExcluded,
+        incentiveExclusionReason: null,
+        incentiveExclusionUpdatedAt: null,
+        incentiveExclusionUpdatedByName: null,
       };
     })
     .sort((a, b) => a.activityDate.localeCompare(b.activityDate));
 
-  const dealsForIncentiveMath = deals.filter((d) => d.incentiveEligibleForCycle !== false);
-  const weightedBreakdown = summarizeWeightedBreakdown(dealsForIncentiveMath);
+  const weightedBreakdown = summarizeWeightedBreakdown(deals);
   const revenueAchieved = weightedBreakdown.totalWeighted;
   const achievementPct =
     totalTarget > 0 ? Math.round((revenueAchieved / totalTarget) * 1000) / 10 : 0;
@@ -1110,10 +1185,10 @@ export function buildIncentivesFromDealInputs(
   const meetingsEligible = resolvedMeetingsCompleted >= meetingsRequired;
   const incentiveEarned = meetingsEligible ? potentialIncentiveEarned : 0;
   const sameDayClosures = dealsWithIncentive.filter(
-    (row) => row.incentiveEligibleForCycle !== false && row.closureTime === "SAME DAY",
+    (row) => row.weightedRevenue > 0 && row.closureTime === "SAME DAY",
   ).length;
   const fortyEightHourClosures = dealsWithIncentive.filter(
-    (row) => row.incentiveEligibleForCycle !== false && row.closureTime === "48 HOURS",
+    (row) => row.weightedRevenue > 0 && row.closureTime === "48 HOURS",
   ).length;
   const sameDayBonus = sameDayClosures * 750;
   const fortyEightHourBonus = fortyEightHourClosures * 375;

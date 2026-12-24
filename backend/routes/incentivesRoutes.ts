@@ -494,6 +494,41 @@ type IncentiveExclusionRow = {
   updatedByName: string | null;
 };
 
+const INCENTIVE_ELIGIBILITY_ALL_STAGES = "__all__";
+
+type IncentiveWeightStageId =
+  | "pre_d1_finance_10"
+  | "post_dqc1_design_10"
+  | "part3_forty_percent";
+
+/** Eligibility keys — CRM token vs Part 1 booking are separate in UI/DB */
+type IncentiveEligibilityStageId = IncentiveWeightStageId | "part1_crm_token";
+
+const INCENTIVE_ELIGIBILITY_STAGE_IDS: IncentiveEligibilityStageId[] = [
+  "pre_d1_finance_10",
+  "part1_crm_token",
+  "post_dqc1_design_10",
+  "part3_forty_percent",
+];
+
+const INCENTIVE_ELIGIBILITY_STAGE_ID_SET = new Set<string>(INCENTIVE_ELIGIBILITY_STAGE_IDS);
+
+type IncentiveStageExclusions = Partial<
+  Record<IncentiveEligibilityStageId, IncentiveExclusionRow>
+>;
+
+function part1EligibilityStageId(kind: "token" | "booking"): IncentiveEligibilityStageId {
+  return kind === "token" ? "part1_crm_token" : "pre_d1_finance_10";
+}
+
+function isPart1CreditExcluded(
+  excluded: IncentiveStageExclusions | undefined,
+  displayKind: "token" | "booking",
+): boolean {
+  if (!excluded) return false;
+  return Boolean(excluded[part1EligibilityStageId(displayKind)]);
+}
+
 async function ensureIncentiveEligibilityTables(pool: Pool): Promise<void> {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS lead_incentive_eligibility_override (
@@ -520,18 +555,91 @@ async function ensureIncentiveEligibilityTables(pool: Pool): Promise<void> {
       INDEX idx_incentive_elig_log_lead (lead_id, cycle_index)
     );
   `);
+  await migrateIncentiveEligibilityPerStage(pool);
+}
+
+async function migrateIncentiveEligibilityPerStage(pool: Pool): Promise<void> {
+  const [cols] = await pool.query(
+    `SELECT COLUMN_NAME AS columnName
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'lead_incentive_eligibility_override'`,
+  );
+  const overrideCols = new Set(
+    (cols as { columnName: string }[]).map((r) => String(r.columnName || "")),
+  );
+  if (!overrideCols.has("weight_stage_id")) {
+    await pool.query(
+      `ALTER TABLE lead_incentive_eligibility_override
+         ADD COLUMN weight_stage_id VARCHAR(40) NULL`,
+    );
+    await pool.query(
+      `UPDATE lead_incentive_eligibility_override
+         SET weight_stage_id = ?
+       WHERE weight_stage_id IS NULL`,
+      [INCENTIVE_ELIGIBILITY_ALL_STAGES],
+    );
+    await pool.query(
+      `ALTER TABLE lead_incentive_eligibility_override
+         MODIFY weight_stage_id VARCHAR(40) NOT NULL`,
+    );
+    await pool.query(`ALTER TABLE lead_incentive_eligibility_override DROP PRIMARY KEY`);
+    await pool.query(
+      `ALTER TABLE lead_incentive_eligibility_override
+         ADD PRIMARY KEY (lead_id, cycle_index, weight_stage_id)`,
+    );
+  }
+
+  const [logCols] = await pool.query(
+    `SELECT COLUMN_NAME AS columnName
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'lead_incentive_eligibility_log'`,
+  );
+  const logColSet = new Set(
+    (logCols as { columnName: string }[]).map((r) => String(r.columnName || "")),
+  );
+  if (!logColSet.has("weight_stage_id")) {
+    await pool.query(
+      `ALTER TABLE lead_incentive_eligibility_log
+         ADD COLUMN weight_stage_id VARCHAR(40) NULL AFTER cycle_index`,
+    );
+  }
+}
+
+function buildIncentiveExcludedStagesForLead(
+  leadId: number,
+  byLead: Map<number, Map<string, IncentiveExclusionRow>>,
+): IncentiveStageExclusions {
+  const byStage = byLead.get(leadId);
+  if (!byStage || byStage.size === 0) return {};
+  const legacy = byStage.get(INCENTIVE_ELIGIBILITY_ALL_STAGES);
+  const out: IncentiveStageExclusions = {};
+  for (const stageId of INCENTIVE_ELIGIBILITY_STAGE_IDS) {
+    const ex = legacy || byStage.get(stageId);
+    if (ex) out[stageId] = ex;
+  }
+  return out;
+}
+
+function isIncentivePartExcluded(
+  excluded: IncentiveStageExclusions | undefined,
+  stageId: IncentiveEligibilityStageId,
+): boolean {
+  if (!excluded) return false;
+  return Boolean(excluded[stageId]);
 }
 
 async function loadIncentiveExclusionsForCycle(
   pool: Pool,
   leadIds: number[],
   cycleIndex: number,
-): Promise<Map<number, IncentiveExclusionRow>> {
-  const map = new Map<number, IncentiveExclusionRow>();
+): Promise<Map<number, Map<string, IncentiveExclusionRow>>> {
+  const map = new Map<number, Map<string, IncentiveExclusionRow>>();
   if (leadIds.length === 0) return map;
   const placeholders = leadIds.map(() => "?").join(",");
   const [rows] = await pool.query(
-    `SELECT o.lead_id AS leadId, o.reason,
+    `SELECT o.lead_id AS leadId, o.weight_stage_id AS weightStageId, o.reason,
             o.updated_at AS updatedAt,
             u.name AS updatedByName
      FROM lead_incentive_eligibility_override o
@@ -541,23 +649,27 @@ async function loadIncentiveExclusionsForCycle(
   );
   for (const row of rows as {
     leadId: number;
+    weightStageId: string;
     reason: string;
     updatedAt: Date | string;
     updatedByName: string | null;
   }[]) {
     const leadId = Number(row.leadId);
     if (!Number.isFinite(leadId)) continue;
+    const weightStageId = String(row.weightStageId || INCENTIVE_ELIGIBILITY_ALL_STAGES).trim();
     const updatedAt =
       row.updatedAt instanceof Date
         ? row.updatedAt.toISOString()
         : typeof row.updatedAt === "string"
           ? row.updatedAt
           : new Date().toISOString();
-    map.set(leadId, {
+    const entry: IncentiveExclusionRow = {
       reason: String(row.reason || "").trim(),
       updatedAt,
       updatedByName: row.updatedByName ? String(row.updatedByName) : null,
-    });
+    };
+    if (!map.has(leadId)) map.set(leadId, new Map());
+    map.get(leadId)!.set(weightStageId, entry);
   }
   return map;
 }
@@ -751,10 +863,7 @@ async function fetchDesignerFortnightData(
     activityDate: string;
     closureTime: "SAME DAY" | "48 HOURS" | "72 HOURS+";
     part1DisplayKind: "token" | "booking";
-    incentiveEligibleForCycle: boolean;
-    incentiveExclusionReason: string | null;
-    incentiveExclusionUpdatedAt: string | null;
-    incentiveExclusionUpdatedByName: string | null;
+    incentiveExcludedStages: IncentiveStageExclusions;
   }> = [];
 
   for (const lead of leads) {
@@ -860,8 +969,10 @@ async function fetchDesignerFortnightData(
       toDateIso(lead.updateAt) ||
       startIso;
 
-    const exclusion = incentiveExclusions.get(lead.id);
-    const incentiveEligibleForCycle = !exclusion;
+    const incentiveExcludedStages = buildIncentiveExcludedStagesForLead(
+      lead.id,
+      incentiveExclusions,
+    );
 
     deals.push({
       id: String(lead.id),
@@ -887,10 +998,7 @@ async function fetchDesignerFortnightData(
       activityDate,
       closureTime: "48 HOURS",
       part1DisplayKind: resolvePart1DisplayKind(payload, hubSyncByLeadId.get(lead.id) ?? null),
-      incentiveEligibleForCycle,
-      incentiveExclusionReason: exclusion?.reason ?? null,
-      incentiveExclusionUpdatedAt: exclusion?.updatedAt ?? null,
-      incentiveExclusionUpdatedByName: exclusion?.updatedByName ?? null,
+      incentiveExcludedStages,
     });
   }
 
@@ -914,7 +1022,8 @@ function computeDesignerFortnightMetrics(
     creditPart2InCycle: boolean;
     creditPart3InCycle: boolean;
     closureTime: "SAME DAY" | "48 HOURS" | "72 HOURS+";
-    incentiveEligibleForCycle?: boolean;
+    part1DisplayKind?: "token" | "booking";
+    incentiveExcludedStages?: IncentiveStageExclusions;
   }>,
   meetingsCompleted: number,
 ) {
@@ -924,21 +1033,33 @@ function computeDesignerFortnightMetrics(
   let fortyEightHourClosures = 0;
 
   for (const d of deals) {
-    if (d.incentiveEligibleForCycle === false) continue;
     if (!d.creditPart1InCycle && !d.creditPart2InCycle && !d.creditPart3InCycle) continue;
 
     const q1 = d.quotationAtFinanceApproval;
     const q2 = d.quotationAtPart2 || d.quotationCurrent;
     const qCur = d.quotationCurrent;
+    const excluded = d.incentiveExcludedStages;
 
     let dealGross = 0;
-    if (d.creditPart1InCycle && d.salesTenPercentFinanceApproved) {
+    if (
+      d.creditPart1InCycle &&
+      d.salesTenPercentFinanceApproved &&
+      !isPart1CreditExcluded(excluded, d.part1DisplayKind ?? "booking")
+    ) {
       dealGross += Math.round((q1 * 50) / 100);
     }
-    if (d.creditPart2InCycle && d.designTenPercentFinanceApproved) {
+    if (
+      d.creditPart2InCycle &&
+      d.designTenPercentFinanceApproved &&
+      !isIncentivePartExcluded(excluded, "post_dqc1_design_10")
+    ) {
       dealGross += Math.round((q2 * 25) / 100);
     }
-    if (d.creditPart3InCycle && d.fortyPercentFinanceApproved) {
+    if (
+      d.creditPart3InCycle &&
+      d.fortyPercentFinanceApproved &&
+      !isIncentivePartExcluded(excluded, "part3_forty_percent")
+    ) {
       if (qCur >= q1) {
         dealGross += Math.round((q1 * 25) / 100) + (qCur - q1);
       } else {
@@ -947,11 +1068,12 @@ function computeDesignerFortnightMetrics(
     }
 
     let downsaleDeduction = 0;
-    if (qCur < q1) {
+    if (dealGross > 0 && qCur < q1) {
       const downsaleAmount = q1 - qCur;
       downsaleDeduction = Math.round((downsaleAmount * 50) / 100);
     }
     const netWeighted = Math.max(0, dealGross - downsaleDeduction);
+    if (netWeighted <= 0) continue;
     grossWeightedRevenue += netWeighted;
 
     if (d.closureTime === "SAME DAY") sameDayClosures++;
@@ -1229,38 +1351,100 @@ export function registerIncentivesRoutes(
         reason = "";
       }
 
+      const weightStageId = asStr(body.weightStageId).trim();
+      if (!INCENTIVE_ELIGIBILITY_STAGE_ID_SET.has(weightStageId)) {
+        return res.status(400).json({
+          message:
+            "weightStageId must be pre_d1_finance_10, part1_crm_token, post_dqc1_design_10, or part3_forty_percent",
+        });
+      }
+
       const now = new Date();
       if (wantsEligible) {
-        await pool.query(
-          `DELETE FROM lead_incentive_eligibility_override WHERE lead_id = ? AND cycle_index = ?`,
-          [leadId, cycleIndex],
+        const [legacyRows] = await pool.query(
+          `SELECT reason, updated_by_user_id, updated_at
+           FROM lead_incentive_eligibility_override
+           WHERE lead_id = ? AND cycle_index = ? AND weight_stage_id = ? AND eligible = 0
+           LIMIT 1`,
+          [leadId, cycleIndex, INCENTIVE_ELIGIBILITY_ALL_STAGES],
         );
+        const legacy = (
+          legacyRows as {
+            reason: string;
+            updated_by_user_id: number;
+            updated_at: Date | string;
+          }[]
+        )[0];
+        if (legacy) {
+          await pool.query(
+            `DELETE FROM lead_incentive_eligibility_override
+             WHERE lead_id = ? AND cycle_index = ? AND weight_stage_id = ?`,
+            [leadId, cycleIndex, INCENTIVE_ELIGIBILITY_ALL_STAGES],
+          );
+          const otherStages = INCENTIVE_ELIGIBILITY_STAGE_IDS.filter((s) => s !== weightStageId);
+          for (const stageId of otherStages) {
+            await pool.query(
+              `INSERT INTO lead_incentive_eligibility_override
+                 (lead_id, cycle_index, weight_stage_id, eligible, reason, updated_by_user_id, updated_at, version)
+               VALUES (?, ?, ?, 0, ?, ?, ?, 1)
+               ON DUPLICATE KEY UPDATE
+                 eligible = 0,
+                 reason = VALUES(reason),
+                 updated_by_user_id = VALUES(updated_by_user_id),
+                 updated_at = VALUES(updated_at),
+                 version = version + 1`,
+              [
+                leadId,
+                cycleIndex,
+                stageId,
+                legacy.reason,
+                legacy.updated_by_user_id,
+                legacy.updated_at,
+              ],
+            );
+          }
+        } else {
+          await pool.query(
+            `DELETE FROM lead_incentive_eligibility_override
+             WHERE lead_id = ? AND cycle_index = ? AND weight_stage_id = ?`,
+            [leadId, cycleIndex, weightStageId],
+          );
+        }
       } else {
         await pool.query(
           `INSERT INTO lead_incentive_eligibility_override
-             (lead_id, cycle_index, eligible, reason, updated_by_user_id, updated_at, version)
-           VALUES (?, ?, 0, ?, ?, ?, 1)
+             (lead_id, cycle_index, weight_stage_id, eligible, reason, updated_by_user_id, updated_at, version)
+           VALUES (?, ?, ?, 0, ?, ?, ?, 1)
            ON DUPLICATE KEY UPDATE
              eligible = 0,
              reason = VALUES(reason),
              updated_by_user_id = VALUES(updated_by_user_id),
              updated_at = VALUES(updated_at),
              version = version + 1`,
-          [leadId, cycleIndex, reason, user.id, now],
+          [leadId, cycleIndex, weightStageId, reason, user.id, now],
         );
       }
 
       await pool.query(
         `INSERT INTO lead_incentive_eligibility_log
-           (lead_id, cycle_index, eligible, reason, changed_by_user_id, changed_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [leadId, cycleIndex, wantsEligible ? 1 : 0, wantsEligible ? null : reason, user.id, now],
+           (lead_id, cycle_index, weight_stage_id, eligible, reason, changed_by_user_id, changed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          leadId,
+          cycleIndex,
+          weightStageId,
+          wantsEligible ? 1 : 0,
+          wantsEligible ? null : reason,
+          user.id,
+          now,
+        ],
       );
 
       return res.json({
         ok: true,
         leadId,
         cycleIndex,
+        weightStageId,
         eligible: wantsEligible,
         reason: wantsEligible ? null : reason,
       });

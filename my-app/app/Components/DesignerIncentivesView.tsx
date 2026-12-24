@@ -33,6 +33,7 @@ import {
   type IncentiveMember,
   type IncentiveTeam,
   type IncentiveWeightStageId,
+  weightStageIdForPartFilter,
   type Part1DisplayKind,
   type TeamIncentiveRow,
   type TeamIncentivesSummary,
@@ -81,7 +82,16 @@ const WEIGHTED_PART_META: Record<
 function dealsForWeightedPart(
   deals: DealLedgerRow[],
   stageId: IncentiveWeightStageId,
-): Array<DealLedgerRow & { stageWeighted: number; stageUpsale: number }> {
+): Array<
+  DealLedgerRow & {
+    stageWeighted: number;
+    stageUpsale: number;
+    stageIncentiveEligible: boolean;
+    stageExclusionReason: string | null;
+    stageExclusionUpdatedAt: string | null;
+    stageExclusionUpdatedByName: string | null;
+  }
+> {
   return deals
     .map((deal) => {
       const stage = deal.stages.find((s) => s.stageId === stageId && s.cleared);
@@ -90,12 +100,34 @@ function dealsForWeightedPart(
         ...deal,
         stageWeighted: stage.weightedAmount,
         stageUpsale: stage.upsaleAmount,
+        stageIncentiveEligible: stage.incentiveEligible !== false,
+        stageExclusionReason: stage.incentiveExclusionReason ?? null,
+        stageExclusionUpdatedAt: stage.incentiveExclusionUpdatedAt ?? null,
+        stageExclusionUpdatedByName: stage.incentiveExclusionUpdatedByName ?? null,
       };
     })
-    .filter((d): d is DealLedgerRow & { stageWeighted: number; stageUpsale: number } => d != null);
+    .filter(
+      (
+        d,
+      ): d is DealLedgerRow & {
+        stageWeighted: number;
+        stageUpsale: number;
+        stageIncentiveEligible: boolean;
+        stageExclusionReason: string | null;
+        stageExclusionUpdatedAt: string | null;
+        stageExclusionUpdatedByName: string | null;
+      } => d != null,
+    );
 }
 
-type Part1LeadRow = DealLedgerRow & { stageWeighted: number; stageUpsale: number };
+type Part1LeadRow = DealLedgerRow & {
+  stageWeighted: number;
+  stageUpsale: number;
+  stageIncentiveEligible: boolean;
+  stageExclusionReason: string | null;
+  stageExclusionUpdatedAt: string | null;
+  stageExclusionUpdatedByName: string | null;
+};
 
 function part1KindOf(deal: DealLedgerRow): Part1DisplayKind {
   return deal.part1DisplayKind ?? 'booking';
@@ -106,13 +138,16 @@ function part1LeadsForKind(deals: DealLedgerRow[], kind: Part1DisplayKind): Part
 }
 
 function sumPart1Weighted(leads: Part1LeadRow[]): number {
-  return leads.reduce((sum, lead) => sum + lead.stageWeighted, 0);
+  return leads.reduce(
+    (sum, lead) => sum + (lead.stageIncentiveEligible ? lead.stageWeighted : 0),
+    0,
+  );
 }
 
-function sortPartLeadsByEligibility<T extends DealLedgerRow>(rows: T[]): T[] {
+function sortPartLeadsByEligibility(rows: Part1LeadRow[]): Part1LeadRow[] {
   return [...rows].sort((a, b) => {
-    const aEx = a.incentiveEligibleForCycle === false ? 1 : 0;
-    const bEx = b.incentiveEligibleForCycle === false ? 1 : 0;
+    const aEx = a.stageIncentiveEligible ? 0 : 1;
+    const bEx = b.stageIncentiveEligible ? 0 : 1;
     if (aEx !== bEx) return aEx - bEx;
     return a.activityDate.localeCompare(b.activityDate);
   });
@@ -380,6 +415,9 @@ function IndividualIncentivesPanel({
   const [selectedPart, setSelectedPart] = useState<WeightedPartFilter | null>(null);
   const [meetingsOpen, setMeetingsOpen] = useState(false);
   const [eligibilityModalLead, setEligibilityModalLead] = useState<Part1LeadRow | null>(null);
+  const [eligibilityModalPart, setEligibilityModalPart] = useState<WeightedPartFilter | null>(
+    null,
+  );
   const [eligibilityReason, setEligibilityReason] = useState('');
   const [eligibilitySaving, setEligibilitySaving] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -399,8 +437,7 @@ function IndividualIncentivesPanel({
     [visibleDeals],
   );
   const part1TokenLeads = useMemo(() => part1LeadsForKind(visibleDeals, 'token'), [visibleDeals]);
-  const eligibleOnly = (rows: Part1LeadRow[]) =>
-    rows.filter((d) => d.incentiveEligibleForCycle !== false);
+  const eligibleOnly = (rows: Part1LeadRow[]) => rows.filter((d) => d.stageIncentiveEligible);
   const part1BookingWeighted = useMemo(
     () => sumPart1Weighted(eligibleOnly(part1BookingLeads)),
     [part1BookingLeads],
@@ -419,12 +456,18 @@ function IndividualIncentivesPanel({
     return sortPartLeadsByEligibility(rows);
   }, [selectedPart, visibleDeals, part1BookingLeads, part1TokenLeads]);
 
-  const submitEligibilityChange = async (lead: Part1LeadRow, eligible: boolean, reason: string) => {
+  const submitEligibilityChange = async (
+    lead: Part1LeadRow,
+    part: WeightedPartFilter,
+    eligible: boolean,
+    reason: string,
+  ) => {
     setEligibilitySaving(true);
     setEligibilityError(null);
     try {
       const leadId = Number(lead.id);
       if (!Number.isFinite(leadId)) throw new Error('Invalid lead id');
+      const weightStageId = weightStageIdForPartFilter(part);
       const res = await fetch(`${apiBase}/api/incentives/leads/${leadId}/eligibility`, {
         method: 'PATCH',
         headers: {
@@ -434,6 +477,7 @@ function IndividualIncentivesPanel({
         credentials: 'include',
         body: JSON.stringify({
           cycleIndex,
+          weightStageId,
           eligible,
           reason: eligible ? undefined : reason.trim(),
         }),
@@ -441,6 +485,7 @@ function IndividualIncentivesPanel({
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.message || 'Failed to update eligibility');
       setEligibilityModalLead(null);
+      setEligibilityModalPart(null);
       setEligibilityReason('');
       await onReloadIncentives();
     } catch (err) {
@@ -816,7 +861,7 @@ function IndividualIncentivesPanel({
                   </thead>
                   <tbody>
                     {partLeads.map((lead) => {
-                      const excluded = lead.incentiveEligibleForCycle === false;
+                      const excluded = !lead.stageIncentiveEligible;
                       return (
                       <tr
                         key={`${selectedPart}-${lead.id}`}
@@ -849,7 +894,7 @@ function IndividualIncentivesPanel({
                           {formatInr(lead.stageWeighted)}
                           {excluded ? (
                             <span className="mt-0.5 block text-[10px] font-medium text-gray-500 no-underline">
-                              Not counted this fortnight
+                              Not counted for this part
                             </span>
                           ) : lead.downsaleDeduction > 0 ? (
                             <span className="mt-0.5 block text-[10px] font-medium text-[#EF0101]">
@@ -864,12 +909,12 @@ function IndividualIncentivesPanel({
                               <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
                                 Not eligible
                               </span>
-                              <p className="text-gray-700">{lead.incentiveExclusionReason || '—'}</p>
-                              {lead.incentiveExclusionUpdatedByName ? (
+                              <p className="text-gray-700">{lead.stageExclusionReason || '—'}</p>
+                              {lead.stageExclusionUpdatedByName ? (
                                 <p className="text-[10px] text-gray-500">
-                                  By {lead.incentiveExclusionUpdatedByName}
-                                  {lead.incentiveExclusionUpdatedAt
-                                    ? ` · ${formatIstDate(lead.incentiveExclusionUpdatedAt)}`
+                                  By {lead.stageExclusionUpdatedByName}
+                                  {lead.stageExclusionUpdatedAt
+                                    ? ` · ${formatIstDate(lead.stageExclusionUpdatedAt)}`
                                     : ''}
                                 </p>
                               ) : null}
@@ -886,9 +931,10 @@ function IndividualIncentivesPanel({
                               <button
                                 type="button"
                                 disabled={eligibilitySaving}
-                                onClick={() =>
-                                  void submitEligibilityChange(lead, true, '')
-                                }
+                                onClick={() => {
+                                  if (!selectedPart) return;
+                                  void submitEligibilityChange(lead, selectedPart, true, '');
+                                }}
                                 className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-emerald-800 hover:bg-emerald-50 disabled:opacity-50"
                               >
                                 Mark eligible
@@ -898,7 +944,9 @@ function IndividualIncentivesPanel({
                                 type="button"
                                 disabled={eligibilitySaving}
                                 onClick={() => {
+                                  if (!selectedPart) return;
                                   setEligibilityModalLead(lead);
+                                  setEligibilityModalPart(selectedPart);
                                   setEligibilityReason('');
                                   setEligibilityError(null);
                                 }}
@@ -918,13 +966,16 @@ function IndividualIncentivesPanel({
           </div>
         ) : null}
 
-        {eligibilityModalLead ? (
+        {eligibilityModalLead && eligibilityModalPart && partMeta ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
             <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-5 shadow-xl">
-              <h4 className="text-sm font-bold text-gray-900">Exclude from this fortnight</h4>
+              <h4 className="text-sm font-bold text-gray-900">Exclude this part only</h4>
               <p className="mt-1 text-xs text-gray-600">
-                <strong>{eligibilityModalLead.customerName}</strong> will not count toward weighted revenue,
-                slabs, or incentive for <strong>{data.cycle.cycleLabel}</strong> only.
+                <strong>{eligibilityModalLead.customerName}</strong> —{' '}
+                <strong>{WEIGHTED_PART_META[eligibilityModalPart].title}</strong> will not count toward
+                weighted revenue, slabs, or incentive for <strong>{data.cycle.cycleLabel}</strong>. Other
+                parts (e.g. Part 3 40%) for the same lead in this fortnight stay eligible unless excluded
+                separately.
               </p>
               <label className="mt-4 block text-[11px] font-semibold uppercase tracking-wide text-gray-500">
                 Reason (required — visible to designer)
@@ -946,6 +997,7 @@ function IndividualIncentivesPanel({
                   disabled={eligibilitySaving}
                   onClick={() => {
                     setEligibilityModalLead(null);
+                    setEligibilityModalPart(null);
                     setEligibilityReason('');
                     setEligibilityError(null);
                   }}
@@ -959,6 +1011,7 @@ function IndividualIncentivesPanel({
                   onClick={() =>
                     void submitEligibilityChange(
                       eligibilityModalLead,
+                      eligibilityModalPart,
                       false,
                       eligibilityReason,
                     )
