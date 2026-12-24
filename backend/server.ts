@@ -90,6 +90,11 @@ import {
   type MeetingRow,
 } from "./leadMeetings";
 import {
+  ensureLeadCrmLookupColumns,
+  findLeadIdByCrmLookup,
+  startCrmLookupBackfill,
+} from "./leadCrmLookup";
+import {
   extractFloorPlansFromLeadPayload,
   floorPlanPersistFields,
   mergeFloorPlanPersistFields,
@@ -1766,6 +1771,12 @@ async function initDb() {
       // ignore
     }
 
+    try {
+      await ensureLeadCrmLookupColumns(conn);
+    } catch (crmLookupErr) {
+      console.warn("[crm-lookup] column ensure skipped", crmLookupErr);
+    }
+
     for (const [column, ddl] of [
       ["hold_note", "ALTER TABLE leads ADD COLUMN hold_note TEXT NULL"],
       ["hold_files", "ALTER TABLE leads ADD COLUMN hold_files TEXT NULL"],
@@ -2233,9 +2244,11 @@ async function initDb() {
   }
 }
 
-initDb().catch((err) => {
-  console.error("Error initialising database", err);
-});
+initDb()
+  .then(() => startCrmLookupBackfill(pool))
+  .catch((err) => {
+    console.error("Error initialising database", err);
+  });
 
 function parseLeadPayloadObject(raw: unknown): Record<string, unknown> {
   try {
@@ -4065,39 +4078,7 @@ function mergePayloadAfterHubAppointmentCancelled(
 
 async function findDesignLeadIdByCrmLeadId(crmLeadId: number): Promise<number | null> {
   if (!Number.isFinite(crmLeadId) || crmLeadId <= 0) return null;
-  const key = String(crmLeadId);
-  // Prefer payload CRM id link (Hub lead DB id), then Design pid / external ref
-  // (display Lead 100217 may be Design pid when Hub only sends that id).
-  const [byCrmRows] = await pool.query(
-    `SELECT id FROM leads
-     WHERE payload IS NOT NULL AND JSON_VALID(payload) = 1
-       AND (
-         JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crm_lead_id')) = ?
-       )
-     ORDER BY id DESC
-     LIMIT 1`,
-    [key, key, key],
-  );
-  const byCrm = (byCrmRows as { id?: number }[])[0];
-  if (byCrm?.id != null && Number(byCrm.id) > 0) return Number(byCrm.id);
-
-  const [byPidRows] = await pool.query(
-    `SELECT id FROM leads
-     WHERE pid = ?
-        OR (
-          payload IS NOT NULL AND JSON_VALID(payload) = 1 AND (
-            JSON_UNQUOTE(JSON_EXTRACT(payload, '$.externalReferenceId')) = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.fetchedData.externalReferenceId')) = ?
-          )
-        )
-     ORDER BY id DESC
-     LIMIT 1`,
-    [key, key, key],
-  );
-  const byPid = (byPidRows as { id?: number }[])[0];
-  return byPid?.id != null && Number(byPid.id) > 0 ? Number(byPid.id) : null;
+  return findLeadIdByCrmLookup(pool, String(Math.floor(crmLeadId)));
 }
 
 async function clearDesignLeadScheduleForCrmLeadId(
@@ -7237,17 +7218,13 @@ async function notifyCrmMeetingCompleted(
   if (!resolvedLeadType) {
     try {
       const [rows] = await pool.query(
-        `SELECT payload FROM leads 
-         WHERE payload IS NOT NULL 
-           AND JSON_VALID(payload) = 1
-           AND (
-             JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ? 
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-           )
+        `SELECT payload, crm_lead_type AS crmLeadType FROM leads
+         WHERE crm_lead_id = ?
          ORDER BY id DESC LIMIT 1`,
-        [String(crmLeadId), String(crmLeadId)],
+        [Math.floor(crmLeadId)],
       );
-      const row = (rows as { payload?: string | null }[])[0];
+      const row = (rows as { payload?: string | null; crmLeadType?: string | null }[])[0];
+      if (row?.crmLeadType) resolvedLeadType = String(row.crmLeadType).trim() || resolvedLeadType;
       if (row?.payload) {
         const p = JSON.parse(row.payload);
         resolvedLeadType =
@@ -10126,45 +10103,16 @@ const handleExternalLeadUpsert = async (req: Request, res: Response) => {
     // Lookup by pid / external ref, then CRM lead id (Hub reschedule/cancel may send leadId only).
     let existingLeadId: number | null = null;
     let existingPayloadRaw: unknown = null;
-    if (pid) {
-      const [existingRows] = await pool.query(
-        `SELECT id, payload FROM leads
-         WHERE pid = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(
-              CASE WHEN payload IS NULL OR TRIM(payload) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END,
-              '$.externalReferenceId'
-            )) = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(
-              CASE WHEN payload IS NULL OR TRIM(payload) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END,
-              '$.fetchedData.externalReferenceId'
-            )) = ?
-         ORDER BY id DESC
-         LIMIT 1`,
-        [pid, pid, pid],
-      );
-      const existing = (existingRows as { id: number; payload: unknown }[])[0];
-      if (existing?.id) {
-        existingLeadId = Number(existing.id);
-        existingPayloadRaw = existing.payload;
-      }
-    }
-    if (existingLeadId == null && crmLeadIdNum != null) {
-      const [byCrmRows] = await pool.query(
-        `SELECT id, payload FROM leads
-         WHERE payload IS NOT NULL AND JSON_VALID(payload) = 1
-           AND (
-             JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ?
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crm_lead_id')) = ?
-           )
-         ORDER BY id DESC
-         LIMIT 1`,
-        [String(crmLeadIdNum), String(crmLeadIdNum), String(crmLeadIdNum)],
-      );
-      const byCrm = (byCrmRows as { id: number; payload: unknown }[])[0];
-      if (byCrm?.id) {
-        existingLeadId = Number(byCrm.id);
-        existingPayloadRaw = byCrm.payload;
+    const lookupKey = pid || (crmLeadIdNum != null ? String(crmLeadIdNum) : "");
+    if (lookupKey) {
+      const foundId = await findLeadIdByCrmLookup(pool, lookupKey);
+      if (foundId != null) {
+        const [existingRows] = await pool.query(`SELECT id, payload FROM leads WHERE id = ? LIMIT 1`, [foundId]);
+        const existing = (existingRows as { id: number; payload: unknown }[])[0];
+        if (existing?.id) {
+          existingLeadId = Number(existing.id);
+          existingPayloadRaw = existing.payload;
+        }
       }
     }
 
@@ -11631,98 +11579,21 @@ async function findLeadRowForCrmQuoteLookup(externalLeadId: string): Promise<{
 } | null> {
   const id = String(externalLeadId || "").trim();
   if (!id) return null;
-
-  /** Avoid JSON_EXTRACT errors on empty/invalid legacy payload rows. */
-  const SAFE_PAYLOAD_JSON =
-    "CASE WHEN payload IS NULL OR TRIM(CAST(payload AS CHAR)) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END";
-
-  const readProlanceQuoteId = async (leadRowId: number): Promise<unknown> => {
-    try {
-      const [qRows] = await pool.query(
-        `SELECT prolance_quote_id AS prolanceQuoteId FROM leads WHERE id = ? LIMIT 1`,
-        [leadRowId],
-      );
-      return (qRows as any[])[0]?.prolanceQuoteId ?? null;
-    } catch (colErr) {
-      console.error("crm quote link prolance_quote_id read failed", { leadRowId, error: colErr });
-      return null;
-    }
-  };
-
-  const returnLead = async (leadRowId: number) => ({
-    id: Number(leadRowId),
-    prolanceQuoteId: await readProlanceQuoteId(Number(leadRowId)),
-  });
-
-  // 1) Prefer simple pid match (idempotent; does not touch JSON).
+  const leadRowId = await findLeadIdByCrmLookup(pool, id);
+  if (leadRowId == null) return null;
   try {
-    const [byPid] = await pool.query(
-      `SELECT id FROM leads WHERE pid = ? ORDER BY id DESC LIMIT 1`,
-      [id],
+    const [qRows] = await pool.query(
+      `SELECT prolance_quote_id AS prolanceQuoteId FROM leads WHERE id = ? LIMIT 1`,
+      [leadRowId],
     );
-    const row = (byPid as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link pid lookup failed", { externalLeadId: id, error: err });
+    return {
+      id: leadRowId,
+      prolanceQuoteId: (qRows as any[])[0]?.prolanceQuoteId ?? null,
+    };
+  } catch (colErr) {
+    console.error("crm quote link prolance_quote_id read failed", { leadRowId, error: colErr });
+    return { id: leadRowId, prolanceQuoteId: null };
   }
-
-  // 2) CRM sync pattern: pid / lookup as `${leadType}-${crmLeadId}` or `${leadType}#${crmLeadId}`
-  const typed = id.match(/^([a-zA-Z][a-zA-Z0-9_]*)[-#](\d+)$/);
-  if (typed) {
-    const leadType = typed[1];
-    const leadIdNum = Number(typed[2]);
-    if (leadType && Number.isFinite(leadIdNum) && leadIdNum > 0) {
-      try {
-        const [byCrm] = await pool.query(
-          `SELECT id FROM leads
-           WHERE JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadType')) = ?
-             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadId')) AS UNSIGNED) = ?
-           ORDER BY id DESC LIMIT 1`,
-          [leadType, leadIdNum],
-        );
-        const row = (byCrm as any[])[0];
-        if (row?.id != null) return returnLead(row.id);
-      } catch (err) {
-        console.error("crm quote link crmLeadType/Id lookup failed", {
-          externalLeadId: id,
-          error: err,
-        });
-      }
-    }
-  }
-
-  // 3) payload.externalReferenceId / fetchedData.externalReferenceId (same as hub upsert matcher)
-  try {
-    const [byRef] = await pool.query(
-      `SELECT id FROM leads
-       WHERE JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.fetchedData.externalReferenceId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalReferenceId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalLeadId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.leadIdentifier')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.uniqueId')) = ?
-       ORDER BY id DESC LIMIT 1`,
-      [id, id, id, id, id],
-    );
-    const row = (byRef as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link payload ref lookup failed", { externalLeadId: id, error: err });
-  }
-
-  // 4) Last-resort substring match on payload text (bounded).
-  try {
-    const like = `%"${id.replace(/[%_\\]/g, "\\$&")}"%`;
-    const [byLike] = await pool.query(
-      `SELECT id FROM leads WHERE CAST(payload AS CHAR) LIKE ? ORDER BY id DESC LIMIT 1`,
-      [like],
-    );
-    const row = (byLike as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link payload LIKE lookup failed", { externalLeadId: id, error: err });
-  }
-
-  return null;
 }
 
 async function handleCrmInternalLinkByExternalLeadId(req: Request, res: Response): Promise<void> {

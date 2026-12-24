@@ -27,6 +27,7 @@ import {
   isCrmDrrLabelText,
   MeetingActionError,
 } from "../leadMeetings";
+import { findLeadIdByCrmLookup } from "../leadCrmLookup";
 
 const HUB_PROOFS_DIR = path.join(process.cwd(), "uploads", "hub-payment-proofs");
 
@@ -560,65 +561,22 @@ async function resolveDesignLeadIdForHubSync(pool: Pool, body: HubLeadBody): Pro
   const designLeadId = pickNum(body.designLeadId);
 
   if (leadType && leadIdNum != null) {
-    const [byCrm] = await queryWithRetry(
-      pool,
-      `SELECT id FROM leads
-       WHERE LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadType')))) = ?
-         AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadId')) AS UNSIGNED) = ?
-       ORDER BY id DESC LIMIT 1`,
-      [leadType.toLowerCase(), leadIdNum],
-    );
-    const row = (byCrm as { id: number }[])[0];
-    if (row?.id) return row.id;
+    const typedId = await findLeadIdByCrmLookup(pool, `${leadType}-${leadIdNum}`);
+    if (typedId) return typedId;
   }
-
   if (leadIdentifier) {
-    const [byRef] = await queryWithRetry(
-      pool,
-      `SELECT id FROM leads
-       WHERE pid = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.fetchedData.externalReferenceId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalReferenceId')) = ?
-       ORDER BY id DESC LIMIT 1`,
-      [leadIdentifier, leadIdentifier, leadIdentifier],
-    );
-    const row = (byRef as { id: number }[])[0];
+    const byRef = await findLeadIdByCrmLookup(pool, leadIdentifier);
+    if (byRef) return byRef;
+  }
+  if (leadIdNum != null) {
+    const byNum = await findLeadIdByCrmLookup(pool, String(leadIdNum));
+    if (byNum) return byNum;
+  }
+  if (designLeadId != null) {
+    const [rows] = await queryWithRetry(pool, `SELECT id FROM leads WHERE id = ? LIMIT 1`, [designLeadId]);
+    const row = (rows as { id: number }[])[0];
     if (row?.id) return row.id;
   }
-
-  if (leadType && leadIdNum != null) {
-    const fuzzy = `${leadType}#${leadIdNum}`;
-    const [all] = await queryWithRetry(pool, `SELECT id, payload FROM leads ORDER BY id DESC LIMIT 500`);
-    for (const row of all as { id: number; payload: unknown }[]) {
-      const p = parseLeadPayload(row.payload);
-      const ext = pickStr(
-        (p.fetchedData as Record<string, unknown> | undefined)?.externalReferenceId,
-        p.externalReferenceId,
-        p.pid,
-      );
-      if (ext.includes(fuzzy) || ext === leadIdentifier) return row.id;
-    }
-  }
-
-  if (designLeadId != null) {
-    const [rows] = await queryWithRetry(pool, `SELECT id, payload FROM leads WHERE id = ? LIMIT 1`, [designLeadId]);
-    const row = (rows as { id: number; payload: unknown }[])[0];
-    if (!row) return null;
-    const p = parseLeadPayload(row.payload);
-    if (leadType && leadIdNum != null) {
-      const pType = pickStr(p.crmLeadType);
-      const pId = pickNum(p.crmLeadId);
-      if (pType === leadType && pId === leadIdNum) return row.id;
-    }
-    if (leadIdentifier) {
-      const ext = pickStr(
-        (p.fetchedData as Record<string, unknown> | undefined)?.externalReferenceId,
-        p.externalReferenceId,
-      );
-      if (ext === leadIdentifier) return row.id;
-    }
-  }
-
   return null;
 }
 
@@ -671,12 +629,8 @@ async function cancelDuplicateCrmLeads(
          AND LOWER(TRIM(COALESCE(project_stage, ''))) <> 'cancelled'
          AND (
            pid = ?
-           OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalReferenceId')) = ?
-           OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.fetchedData.externalReferenceId')) = ?
-           OR (
-             LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadType')))) = ?
-             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadId')) AS UNSIGNED) = ?
-           )
+           OR external_reference_id = ?
+           OR (crm_lead_id = ? AND LOWER(TRIM(COALESCE(crm_lead_type, ''))) = ?)
          )
          AND NOT EXISTS (
            SELECT 1 FROM lead_meetings m
@@ -685,7 +639,7 @@ async function cancelDuplicateCrmLeads(
               AND m.meeting_status <> 'cancelled'
               AND m.progress <> 'completed'
          )`,
-      [args.keepLeadId, ident, ident, ident, leadType, args.leadIdNum],
+      [args.keepLeadId, ident, ident, args.leadIdNum, leadType],
     );
     const dupIds = (rows as { id: number }[])
       .map((r) => Number(r.id))
@@ -970,6 +924,9 @@ async function upsertCrmDesignLead(
     await pool.query(
       `UPDATE leads SET project_name = ?, contact_no = COALESCE(?, contact_no), client_email = COALESCE(?, client_email),
        payload = ?, assigned_designer_id = COALESCE(?, assigned_designer_id),
+       crm_lead_id = COALESCE(?, crm_lead_id),
+       crm_lead_type = COALESCE(?, crm_lead_type),
+       external_reference_id = COALESCE(?, external_reference_id),
        project_stage = CASE
          WHEN LOWER(TRIM(COALESCE(project_stage, ''))) = 'cancelled' THEN 'Pre 10%'
          WHEN ? = 1 THEN 'Pre 10%'
@@ -983,6 +940,9 @@ async function upsertCrmDesignLead(
         clientEmail,
         JSON.stringify(merged),
         assignedDesignerId,
+        leadIdNum,
+        String(leadType || "").toLowerCase() || null,
+        String(leadIdentifier || "").slice(0, 128) || null,
         restorePre10 ? 1 : 0,
         now,
         existingId,
@@ -1021,9 +981,21 @@ async function upsertCrmDesignLead(
 
   const pid = leadIdentifier || `${leadType}-${leadIdNum}`;
   const [result] = await pool.query(
-    `INSERT INTO leads (pid, project_name, project_stage, contact_no, client_email, is_on_hold, resume_at, create_at, update_at, payload, assigned_designer_id)
-     VALUES (?, ?, 'Pre 10%', ?, ?, 0, NULL, ?, ?, ?, ?)`,
-    [pid, projectName, contactNo, clientEmail, now, now, JSON.stringify(payloadToPersist), assignedDesignerId],
+    `INSERT INTO leads (pid, project_name, project_stage, contact_no, client_email, is_on_hold, resume_at, create_at, update_at, payload, assigned_designer_id, crm_lead_id, crm_lead_type, external_reference_id)
+     VALUES (?, ?, 'Pre 10%', ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      pid,
+      projectName,
+      contactNo,
+      clientEmail,
+      now,
+      now,
+      JSON.stringify(payloadToPersist),
+      assignedDesignerId,
+      leadIdNum,
+      String(leadType || "").toLowerCase() || null,
+      String(pid || "").slice(0, 128) || null,
+    ],
   );
   const designLeadId = Number((result as { insertId?: number }).insertId);
   await addLeadHistoryEvent(designLeadId, {
