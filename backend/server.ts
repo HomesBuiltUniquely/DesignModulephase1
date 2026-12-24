@@ -271,7 +271,6 @@ const pool = mysql.createPool({
   enableKeepAlive: true,
   keepAliveInitialDelay: 0,
   connectTimeout: 8_000,
-  queueLimit: 80,
 });
 
 notify.initPool(pool);
