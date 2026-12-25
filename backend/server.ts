@@ -90,6 +90,11 @@ import {
   type MeetingRow,
 } from "./leadMeetings";
 import {
+  ensureLeadCrmLookupColumns,
+  findLeadIdByCrmLookup,
+  startCrmLookupBackfill,
+} from "./leadCrmLookup";
+import {
   extractFloorPlansFromLeadPayload,
   floorPlanPersistFields,
   mergeFloorPlanPersistFields,
@@ -265,13 +270,19 @@ const pool = mysql.createPool({
   password: process.env.DB_PASSWORD || "Hubinterior2019",
   database: process.env.DB_NAME || "DesignMod",
   port: Number(process.env.DB_PORT || 3306),
-  connectionLimit: 40,
-  maxIdle: 16,
-  idleTimeout: 60_000,
+  connectionLimit: 12,
+  maxIdle: 8,
+  idleTimeout: 30_000,
   enableKeepAlive: true,
-  keepAliveInitialDelay: 0,
-  connectTimeout: 60000,
+  keepAliveInitialDelay: 10_000,
+  connectTimeout: 8_000,
 });
+
+setInterval(() => {
+  pool.query("SELECT 1").catch((err) => {
+    console.warn("[mysql] keepalive failed", err);
+  });
+}, 20_000).unref();
 
 notify.initPool(pool);
 notify.registerInboxRoutes(app, async (req) => {
@@ -1760,6 +1771,12 @@ async function initDb() {
       // ignore
     }
 
+    try {
+      await ensureLeadCrmLookupColumns(conn);
+    } catch (crmLookupErr) {
+      console.warn("[crm-lookup] column ensure skipped", crmLookupErr);
+    }
+
     for (const [column, ddl] of [
       ["hold_note", "ALTER TABLE leads ADD COLUMN hold_note TEXT NULL"],
       ["hold_files", "ALTER TABLE leads ADD COLUMN hold_files TEXT NULL"],
@@ -2227,9 +2244,11 @@ async function initDb() {
   }
 }
 
-initDb().catch((err) => {
-  console.error("Error initialising database", err);
-});
+initDb()
+  .then(() => startCrmLookupBackfill(pool))
+  .catch((err) => {
+    console.error("Error initialising database", err);
+  });
 
 function parseLeadPayloadObject(raw: unknown): Record<string, unknown> {
   try {
@@ -4059,39 +4078,7 @@ function mergePayloadAfterHubAppointmentCancelled(
 
 async function findDesignLeadIdByCrmLeadId(crmLeadId: number): Promise<number | null> {
   if (!Number.isFinite(crmLeadId) || crmLeadId <= 0) return null;
-  const key = String(crmLeadId);
-  // Prefer payload CRM id link (Hub lead DB id), then Design pid / external ref
-  // (display Lead 100217 may be Design pid when Hub only sends that id).
-  const [byCrmRows] = await pool.query(
-    `SELECT id FROM leads
-     WHERE payload IS NOT NULL AND JSON_VALID(payload) = 1
-       AND (
-         JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-         OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crm_lead_id')) = ?
-       )
-     ORDER BY id DESC
-     LIMIT 1`,
-    [key, key, key],
-  );
-  const byCrm = (byCrmRows as { id?: number }[])[0];
-  if (byCrm?.id != null && Number(byCrm.id) > 0) return Number(byCrm.id);
-
-  const [byPidRows] = await pool.query(
-    `SELECT id FROM leads
-     WHERE pid = ?
-        OR (
-          payload IS NOT NULL AND JSON_VALID(payload) = 1 AND (
-            JSON_UNQUOTE(JSON_EXTRACT(payload, '$.externalReferenceId')) = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.fetchedData.externalReferenceId')) = ?
-          )
-        )
-     ORDER BY id DESC
-     LIMIT 1`,
-    [key, key, key],
-  );
-  const byPid = (byPidRows as { id?: number }[])[0];
-  return byPid?.id != null && Number(byPid.id) > 0 ? Number(byPid.id) : null;
+  return findLeadIdByCrmLookup(pool, String(Math.floor(crmLeadId)));
 }
 
 async function clearDesignLeadScheduleForCrmLeadId(
@@ -7231,17 +7218,13 @@ async function notifyCrmMeetingCompleted(
   if (!resolvedLeadType) {
     try {
       const [rows] = await pool.query(
-        `SELECT payload FROM leads 
-         WHERE payload IS NOT NULL 
-           AND JSON_VALID(payload) = 1
-           AND (
-             JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ? 
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-           )
+        `SELECT payload, crm_lead_type AS crmLeadType FROM leads
+         WHERE crm_lead_id = ?
          ORDER BY id DESC LIMIT 1`,
-        [String(crmLeadId), String(crmLeadId)],
+        [Math.floor(crmLeadId)],
       );
-      const row = (rows as { payload?: string | null }[])[0];
+      const row = (rows as { payload?: string | null; crmLeadType?: string | null }[])[0];
+      if (row?.crmLeadType) resolvedLeadType = String(row.crmLeadType).trim() || resolvedLeadType;
       if (row?.payload) {
         const p = JSON.parse(row.payload);
         resolvedLeadType =
@@ -10120,45 +10103,16 @@ const handleExternalLeadUpsert = async (req: Request, res: Response) => {
     // Lookup by pid / external ref, then CRM lead id (Hub reschedule/cancel may send leadId only).
     let existingLeadId: number | null = null;
     let existingPayloadRaw: unknown = null;
-    if (pid) {
-      const [existingRows] = await pool.query(
-        `SELECT id, payload FROM leads
-         WHERE pid = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(
-              CASE WHEN payload IS NULL OR TRIM(payload) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END,
-              '$.externalReferenceId'
-            )) = ?
-            OR JSON_UNQUOTE(JSON_EXTRACT(
-              CASE WHEN payload IS NULL OR TRIM(payload) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END,
-              '$.fetchedData.externalReferenceId'
-            )) = ?
-         ORDER BY id DESC
-         LIMIT 1`,
-        [pid, pid, pid],
-      );
-      const existing = (existingRows as { id: number; payload: unknown }[])[0];
-      if (existing?.id) {
-        existingLeadId = Number(existing.id);
-        existingPayloadRaw = existing.payload;
-      }
-    }
-    if (existingLeadId == null && crmLeadIdNum != null) {
-      const [byCrmRows] = await pool.query(
-        `SELECT id, payload FROM leads
-         WHERE payload IS NOT NULL AND JSON_VALID(payload) = 1
-           AND (
-             JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crmLeadId')) = ?
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.leadId')) = ?
-             OR JSON_UNQUOTE(JSON_EXTRACT(payload, '$.crm_lead_id')) = ?
-           )
-         ORDER BY id DESC
-         LIMIT 1`,
-        [String(crmLeadIdNum), String(crmLeadIdNum), String(crmLeadIdNum)],
-      );
-      const byCrm = (byCrmRows as { id: number; payload: unknown }[])[0];
-      if (byCrm?.id) {
-        existingLeadId = Number(byCrm.id);
-        existingPayloadRaw = byCrm.payload;
+    const lookupKey = pid || (crmLeadIdNum != null ? String(crmLeadIdNum) : "");
+    if (lookupKey) {
+      const foundId = await findLeadIdByCrmLookup(pool, lookupKey);
+      if (foundId != null) {
+        const [existingRows] = await pool.query(`SELECT id, payload FROM leads WHERE id = ? LIMIT 1`, [foundId]);
+        const existing = (existingRows as { id: number; payload: unknown }[])[0];
+        if (existing?.id) {
+          existingLeadId = Number(existing.id);
+          existingPayloadRaw = existing.payload;
+        }
       }
     }
 
@@ -11625,98 +11579,21 @@ async function findLeadRowForCrmQuoteLookup(externalLeadId: string): Promise<{
 } | null> {
   const id = String(externalLeadId || "").trim();
   if (!id) return null;
-
-  /** Avoid JSON_EXTRACT errors on empty/invalid legacy payload rows. */
-  const SAFE_PAYLOAD_JSON =
-    "CASE WHEN payload IS NULL OR TRIM(CAST(payload AS CHAR)) = '' OR JSON_VALID(payload) = 0 THEN '{}' ELSE payload END";
-
-  const readProlanceQuoteId = async (leadRowId: number): Promise<unknown> => {
-    try {
-      const [qRows] = await pool.query(
-        `SELECT prolance_quote_id AS prolanceQuoteId FROM leads WHERE id = ? LIMIT 1`,
-        [leadRowId],
-      );
-      return (qRows as any[])[0]?.prolanceQuoteId ?? null;
-    } catch (colErr) {
-      console.error("crm quote link prolance_quote_id read failed", { leadRowId, error: colErr });
-      return null;
-    }
-  };
-
-  const returnLead = async (leadRowId: number) => ({
-    id: Number(leadRowId),
-    prolanceQuoteId: await readProlanceQuoteId(Number(leadRowId)),
-  });
-
-  // 1) Prefer simple pid match (idempotent; does not touch JSON).
+  const leadRowId = await findLeadIdByCrmLookup(pool, id);
+  if (leadRowId == null) return null;
   try {
-    const [byPid] = await pool.query(
-      `SELECT id FROM leads WHERE pid = ? ORDER BY id DESC LIMIT 1`,
-      [id],
+    const [qRows] = await pool.query(
+      `SELECT prolance_quote_id AS prolanceQuoteId FROM leads WHERE id = ? LIMIT 1`,
+      [leadRowId],
     );
-    const row = (byPid as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link pid lookup failed", { externalLeadId: id, error: err });
+    return {
+      id: leadRowId,
+      prolanceQuoteId: (qRows as any[])[0]?.prolanceQuoteId ?? null,
+    };
+  } catch (colErr) {
+    console.error("crm quote link prolance_quote_id read failed", { leadRowId, error: colErr });
+    return { id: leadRowId, prolanceQuoteId: null };
   }
-
-  // 2) CRM sync pattern: pid / lookup as `${leadType}-${crmLeadId}` or `${leadType}#${crmLeadId}`
-  const typed = id.match(/^([a-zA-Z][a-zA-Z0-9_]*)[-#](\d+)$/);
-  if (typed) {
-    const leadType = typed[1];
-    const leadIdNum = Number(typed[2]);
-    if (leadType && Number.isFinite(leadIdNum) && leadIdNum > 0) {
-      try {
-        const [byCrm] = await pool.query(
-          `SELECT id FROM leads
-           WHERE JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadType')) = ?
-             AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.crmLeadId')) AS UNSIGNED) = ?
-           ORDER BY id DESC LIMIT 1`,
-          [leadType, leadIdNum],
-        );
-        const row = (byCrm as any[])[0];
-        if (row?.id != null) return returnLead(row.id);
-      } catch (err) {
-        console.error("crm quote link crmLeadType/Id lookup failed", {
-          externalLeadId: id,
-          error: err,
-        });
-      }
-    }
-  }
-
-  // 3) payload.externalReferenceId / fetchedData.externalReferenceId (same as hub upsert matcher)
-  try {
-    const [byRef] = await pool.query(
-      `SELECT id FROM leads
-       WHERE JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.fetchedData.externalReferenceId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalReferenceId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.externalLeadId')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.leadIdentifier')) = ?
-          OR JSON_UNQUOTE(JSON_EXTRACT(${SAFE_PAYLOAD_JSON}, '$.uniqueId')) = ?
-       ORDER BY id DESC LIMIT 1`,
-      [id, id, id, id, id],
-    );
-    const row = (byRef as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link payload ref lookup failed", { externalLeadId: id, error: err });
-  }
-
-  // 4) Last-resort substring match on payload text (bounded).
-  try {
-    const like = `%"${id.replace(/[%_\\]/g, "\\$&")}"%`;
-    const [byLike] = await pool.query(
-      `SELECT id FROM leads WHERE CAST(payload AS CHAR) LIKE ? ORDER BY id DESC LIMIT 1`,
-      [like],
-    );
-    const row = (byLike as any[])[0];
-    if (row?.id != null) return returnLead(row.id);
-  } catch (err) {
-    console.error("crm quote link payload LIKE lookup failed", { externalLeadId: id, error: err });
-  }
-
-  return null;
 }
 
 async function handleCrmInternalLinkByExternalLeadId(req: Request, res: Response): Promise<void> {
@@ -20331,6 +20208,7 @@ async function finalizeLeadQueueList(
 
 app.get("/api/leads/queue", async (req: Request, res: Response) => {
   const now = new Date();
+  const queueStartedAt = Date.now();
   const queueType = (req.query.type as string) || "d1";
   // Large JSON — ask nginx not to buffer (avoids ERR_CONTENT_LENGTH_MISMATCH on proxy_temp)
   res.setHeader("X-Accel-Buffering", "no");
@@ -20339,7 +20217,7 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
     const user = await getUserFromSession(req);
     if (!user) return res.status(401).json({ message: "Unauthorized" });
     const role = (user?.role ?? "").toLowerCase();
-    await sweepDueQueueHolds(now);
+    void sweepDueQueueHolds(now);
 
     if (queueType === "d2") {
       const canD2Queue =
@@ -20418,8 +20296,15 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
         return res.json(await finalizeLeadQueueList(fullLeadQueueCache.list, req, user, role));
       }
       if (fullLeadQueueSlot) {
-        const shared = await fullLeadQueueSlot.promise;
-        return res.json(await finalizeLeadQueueList(shared, req, user, role));
+        try {
+          const shared = await fullLeadQueueSlot.promise;
+          return res.json(await finalizeLeadQueueList(shared, req, user, role));
+        } catch {
+          if (fullLeadQueueCache) {
+            return res.json(await finalizeLeadQueueList(fullLeadQueueCache.list, req, user, role));
+          }
+          return res.status(503).json({ message: "Lead queue is still building. Retry shortly." });
+        }
       }
       let resolveBuild: (list: any[]) => void = () => {};
       let rejectBuild: (err: unknown) => void = () => {};
@@ -20432,8 +20317,9 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       ownsFullLeadQueueBuild = true;
     }
 
-    const [rows] = await pool.query(
-      `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
+    const [rows] = await pool.query({
+      timeout: 25_000,
+      sql: `SELECT l.id, l.pid, l.project_name as projectName, l.project_stage as projectStage,
               l.contact_no as contactNo, l.client_email as clientEmail,
               l.is_on_hold as isOnHold, l.resume_at as resumeAt,
               l.create_at as createAt, l.update_at as updateAt,
@@ -20443,176 +20329,49 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
               l.assigned_project_manager_id,
               u.name as userDesignerName,
               COALESCE(NULLIF(TRIM(u.branch), ''), NULLIF(TRIM(dm.branch), '')) AS designerBranchRaw,
-              pm.name as projectManagerName,
-              l.payload AS leadPayloadRaw
+              pm.name as projectManagerName
        FROM leads l
        LEFT JOIN users u ON u.id = l.assigned_designer_id
        LEFT JOIN users dm ON dm.id = u.design_manager_id
        LEFT JOIN users pm ON pm.id = l.assigned_project_manager_id
        ${queueWhereSql}
        ORDER BY l.id ASC`,
-      queueWhereParams,
-    );
+      values: queueWhereParams,
+    });
     const payloadByLeadId = new Map<number, unknown>();
     const baseList = (rows as any[])
       .map((r) => {
-        payloadByLeadId.set(r.id, r.leadPayloadRaw);
-        const payloadRoot = parseLeadPayloadObject(r.leadPayloadRaw);
-        const formData =
-          payloadRoot.formData && typeof payloadRoot.formData === "object"
-            ? (payloadRoot.formData as Record<string, unknown>)
-            : {};
-        const form =
-          payloadRoot.form && typeof payloadRoot.form === "object"
-            ? (payloadRoot.form as Record<string, unknown>)
-            : {};
-        const intake = extractLeadIntakeViewFromPayload(payloadRoot);
-        const designerNameFromPayload = pickTrimmedString(
-          formData.designer_name,
-          payloadRoot.designer_name,
-          payloadRoot.designerName,
-        );
-        const experienceCenter =
-          pickTrimmedString(payloadRoot.experience_center, form.experience_center) || null;
-        const financeRaw = payloadRoot.sales_closure_finance_approved;
-        const financeApprovedRaw =
-          financeRaw == null || financeRaw === ""
-            ? null
-            : String(financeRaw);
-        const { leadPayloadRaw: _omitPayload, designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
+        payloadByLeadId.set(r.id, null);
+        const { designerBranchRaw, userDesignerName: _userDesignerName, ...rest } = r;
         const desBranch = toBranchCode(designerBranchRaw) || null;
-        const fallbackBranch = toBranchCode(experienceCenter) || null;
-        const projectBranch = (r.assigned_designer_id ? desBranch : (desBranch || fallbackBranch)) || null;
+        const projectBranch = desBranch;
         return {
           ...rest,
-          financeApprovedRaw,
+          financeApprovedRaw: null,
           isOnHold: !!r.isOnHold,
-          designerName: r.userDesignerName || designerNameFromPayload || null,
+          designerName: r.userDesignerName || null,
           designerBranch: desBranch,
-          fallbackBranch,
+          fallbackBranch: null,
           projectBranch,
           branch: projectBranch,
           projectManagerName: r.projectManagerName ?? null,
-          experienceCenter,
-          appointmentDate: intake.appointmentDate,
-          appointmentSlot: intake.appointmentSlot,
-          scheduledMeetingDate: intake.scheduledMeetingDate,
-          scheduledMeetingSlot: intake.scheduledMeetingSlot,
-          designScheduledMeetingUpdatedAt: intake.designScheduledMeetingUpdatedAt,
-          meetingWizLastCompleted: intake.meetingWizLastCompleted,
-          intakeCustomerName: intake.intakeCustomerName,
-          intakeConfiguration: intake.intakeConfiguration,
-          intakeNotes: intake.intakeNotes,
-          intakeBudget: intake.intakeBudget,
-          intakeLanguage: intake.intakeLanguage,
-          intakeBookingType: intake.intakeBookingType,
-          intakePropertyLocation: intake.intakePropertyLocation,
-          intakeMeetingType: intake.intakeMeetingType,
-          floorPlanPublicLink: intake.floorPlanPublicLink,
-          floorPlans: intake.floorPlans,
-          salesExecutive: intake.salesExecutive,
-          intakePincode: intake.pincode,
-          intakeLeadSource: intake.leadSource,
-          intakePossessionDate: intake.possessionDate,
-          intakeAltPhone: intake.altPhone,
-          configScopeSummary: intake.configScopeSummary,
-          experienceSummary: intake.experienceSummary,
-          decisionSummary: intake.decisionSummary,
+          experienceCenter: null,
+          appointmentDate: null,
+          appointmentSlot: null,
         };
       });
 
-    // Enrich CRM Pre 10% meeting progress + backfill meetingWizLastCompleted so Start Meeting
-    // hides on the Pre 10% dashboard after End Meeting / Meeting Successful (not only on the board).
+    let completionRows: unknown = [];
     try {
-      const allLeadIds = (baseList as { id: number }[])
-        .map((l) => Number(l.id))
-        .filter((id) => Number.isFinite(id) && id > 0);
-      if (allLeadIds.length > 0) {
-        const placeholders = allLeadIds.map(() => "?").join(",");
-        const [crmRows] = await pool.query(
-          `SELECT m.lead_id AS leadId,
-                  m.progress AS progress,
-                  DATE_FORMAT(m.meeting_date, '%Y-%m-%d') AS meetingDate,
-                  COALESCE(m.is_drr_revisit, 0) AS isDrrRevisit,
-                  m.ended_at AS endedAt,
-                  m.updated_at AS updatedAt
-             FROM lead_meetings m
-            WHERE m.source = 'crm'
-              AND m.meeting_status <> 'cancelled'
-              AND m.lead_id IN (${placeholders})
-            ORDER BY m.meeting_date DESC, m.id DESC`,
-          allLeadIds,
-        );
-        const crmByLead = new Map<
-          number,
-          {
-            progress: string;
-            meetingDate: string;
-            isDrr: boolean;
-            at: string;
-          }
-        >();
-        for (const row of crmRows as {
-          leadId: number;
-          progress?: string;
-          meetingDate?: string;
-          isDrrRevisit?: number | boolean | string | null;
-          endedAt?: Date | string | null;
-          updatedAt?: Date | string | null;
-        }[]) {
-          const leadId = Number(row.leadId);
-          if (!Number.isFinite(leadId) || crmByLead.has(leadId)) continue;
-          const atRaw = row.endedAt || row.updatedAt || new Date();
-          const at = atRaw instanceof Date ? atRaw.toISOString() : new Date(String(atRaw)).toISOString();
-          crmByLead.set(leadId, {
-            progress: String(row.progress || "scheduled"),
-            meetingDate: String(row.meetingDate || at).slice(0, 10),
-            isDrr: row.isDrrRevisit === true || Number(row.isDrrRevisit) === 1,
-            at,
-          });
-        }
-        for (const lead of baseList as {
-          id: number;
-          meetingWizLastCompleted?: { at: string; meetingDate: string } | null;
-          crmMeetingProgress?: string | null;
-          crmMeetingDate?: string | null;
-          crmMeetingIsDrr?: boolean;
-          appointmentDate?: string | null;
-        }[]) {
-          const crm = crmByLead.get(Number(lead.id));
-          if (!crm) continue;
-          lead.crmMeetingProgress = crm.progress;
-          lead.crmMeetingDate = crm.meetingDate;
-          lead.crmMeetingIsDrr = crm.isDrr;
-          // Prefer CRM appointment day when missing so Start gating matches Meeting Management.
-          if (!lead.appointmentDate) lead.appointmentDate = crm.meetingDate;
-          if (
-            !lead.meetingWizLastCompleted &&
-            (crm.progress === "completed" ||
-              crm.progress === "meeting_never_happened" ||
-              crm.progress === "meeting_abandoned")
-          ) {
-            lead.meetingWizLastCompleted = { at: crm.at, meetingDate: crm.meetingDate };
-          }
-        }
-      }
-    } catch (wizBackfillErr) {
-      console.error("[leads-list] CRM meeting progress enrichment failed", wizBackfillErr);
+      const [compRows] = await pool.query({
+        timeout: 6_000,
+        sql: `SELECT lead_id as leadId, milestone_index as milestoneIndex, task_name as taskName, completed_at as completedAt
+              FROM lead_task_completions`,
+      });
+      completionRows = compRows;
+    } catch (compErr) {
+      console.warn("[leads-queue] completions skipped", compErr);
     }
-
-    // Enrich with current milestone (from task completions) for Design Phase dashboard
-    const completionLeadIds = (baseList as { id: number }[])
-      .map((l) => Number(l.id))
-      .filter((id) => Number.isFinite(id) && id > 0);
-    const [completionRows] =
-      completionLeadIds.length > 0
-        ? await pool.query(
-            `SELECT lead_id as leadId, milestone_index as milestoneIndex, task_name as taskName, completed_at as completedAt
-             FROM lead_task_completions
-             WHERE lead_id IN (${completionLeadIds.map(() => "?").join(",")})`,
-            completionLeadIds,
-          )
-        : [[]];
     const compList = completionRows as {
       leadId: number;
       milestoneIndex: number;
@@ -20632,17 +20391,21 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       });
       completionsByLead.set(c.leadId, arr);
     }
-    const [d1AnchorRows] = await pool.query(
-      `SELECT lead_id as leadId, MIN(created_at) as sentAt FROM lead_d1_assignments GROUP BY lead_id`,
-    );
+    let d1AnchorRows: { leadId: number; sentAt?: Date | string }[] = [];
+    try {
+      const [d1Rows] = await pool.query({
+        timeout: 5_000,
+        sql: `SELECT lead_id as leadId, MIN(created_at) as sentAt FROM lead_d1_assignments GROUP BY lead_id`,
+      });
+      d1AnchorRows = d1Rows as { leadId: number; sentAt?: Date | string }[];
+    } catch (d1Err) {
+      console.warn("[leads-queue] d1 anchors skipped", d1Err);
+    }
     const d1SentByLead = new Map<number, string>();
-    for (const row of d1AnchorRows as { leadId: number; sentAt?: Date | string }[]) {
+    for (const row of d1AnchorRows) {
       if (row.sentAt) d1SentByLead.set(row.leadId, new Date(row.sentAt).toISOString());
     }
-    const holdPeriodsByLead = await listLeadHoldPeriodsByLeadIds(
-      pool,
-      baseList.map((l: { id: number }) => l.id),
-    );
+    const holdPeriodsByLead = new Map<number, { startedAt: string; endedAt: string | null }[]>();
     let enrichedList = baseList.map((l: any) => {
       let comps = completionsByLead.get(l.id) ?? [];
       // Auto-complete KT TRANSFER for existing projects that have already started on other milestones.
@@ -20673,7 +20436,10 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
           holdPeriods: holdPeriodsByLead.get(l.id) ?? [],
           holdResumeAt: l.isOnHold && resumeAt && !Number.isNaN(resumeAt.getTime()) ? resumeAt.toISOString() : null,
         },
-        taskCompletions: comps,
+        taskCompletions: comps.map((c) => ({
+          milestoneIndex: c.milestoneIndex,
+          taskName: c.taskName,
+        })),
       };
     });
 
@@ -20685,6 +20451,12 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       slot?.resolve(enrichedList);
     }
 
+    const queueMs = Date.now() - queueStartedAt;
+    if (queueMs > 2500) {
+      console.warn(
+        `[leads-queue] slow ${queueMs}ms rows=${enrichedList.length} fullScan=${isFullScan} role=${role}`,
+      );
+    }
     return res.json(await finalizeLeadQueueList(enrichedList, req, user, role));
   } catch (err) {
     if (ownsFullLeadQueueBuild) {
@@ -20702,9 +20474,12 @@ app.get("/api/leads/queue", async (req: Request, res: Response) => {
       err && typeof err === "object" && "sqlMessage" in err
         ? String((err as { sqlMessage?: unknown }).sqlMessage)
         : null;
-    if (code === "ETIMEDOUT" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
+    if (code === "ETIMEDOUT" || code === "PROTOCOL_SEQUENCE_TIMEOUT" || code === "ECONNREFUSED" || code === "ENOTFOUND") {
+      if (fullLeadQueueCache) {
+        return res.json(fullLeadQueueCache.list);
+      }
       return res.status(503).json({
-        message: "Database connection failed. Create env.sh with DB_* and run: source env.sh && pm2 restart backend --update-env",
+        message: "Lead list timed out. Retry in a few seconds.",
         code,
       });
     }
@@ -25005,11 +24780,17 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
     let inflight = meetingBoardInflight.get(cacheKey);
     if (!inflight) {
       inflight = (async () => {
-        const meetings = await listLeadMeetings(pool, {
-          ...(scope.all ? {} : { designerIds: scope.userIds }),
-          ...(fromIso ? { fromIso } : {}),
-          ...(toIso ? { toIso } : {}),
-        });
+        let meetings: Awaited<ReturnType<typeof listLeadMeetings>> = [];
+        try {
+          meetings = await listLeadMeetings(pool, {
+            ...(scope.all ? {} : { designerIds: scope.userIds }),
+            ...(fromIso ? { fromIso } : {}),
+            ...(toIso ? { toIso } : {}),
+          });
+        } catch (meetErr) {
+          console.error("[meeting-board] client meetings failed", meetErr);
+          meetings = [];
+        }
         const clientMs = Date.now() - startedAt;
 
         let personal: Record<string, unknown>[] = [];
@@ -25060,7 +24841,10 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
           `[meeting-board] scheduled list ready in ${Date.now() - startedAt}ms (client=${meetings.length}, personal=${personal.length}, clientMs=${clientMs})`,
         );
         return body;
-      })();
+      })().catch((err) => {
+        console.error("[meeting-board] inflight failed", err);
+        return { meetings: [] as Record<string, unknown>[], personalWarning: "Meeting board timed out." };
+      });
       meetingBoardInflight.set(cacheKey, inflight);
       void inflight.finally(() => {
         if (meetingBoardInflight.get(cacheKey) === inflight) meetingBoardInflight.delete(cacheKey);
@@ -25069,7 +24853,12 @@ app.get("/api/meetings/scheduled", async (req: Request, res: Response) => {
       console.log(`[meeting-board] scheduled list coalesced in-flight key=${cacheKey}`);
     }
 
-    const body = await inflight;
+    const body = await Promise.race([
+      inflight,
+      new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("Meeting board timed out")), 18_000);
+      }),
+    ]);
     return res.json(body);
   } catch (err) {
     console.error("scheduled meetings list error", err);
@@ -28229,6 +28018,17 @@ registerCrmAutoNeverHappenedHandler(async (meeting: MeetingRow) => {
   }
 });
 
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  reflectCorsHeaders(req, res);
+  const message = err instanceof Error ? err.message : "Server error";
+  console.error("Unhandled route error", err);
+  if (res.headersSent) return;
+  const busy = /queue limit reached/i.test(message);
+  res.status(busy ? 503 : 500).json({
+    message: busy ? "API is busy. Retry in a moment." : message,
+  });
+});
+
 const server = app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
   console.log("Auth create/register routes: create-mmt-manager, register-mmt-executive, create-tdm, create-admin, create-dqc-manager, create-escalation-manager, create-project-manager, create-senior-project-manager, create-finance, register-dqe, register (TDM designer/design_manager)");
@@ -28244,5 +28044,8 @@ notify.attachInboxWebSocketProxy(server);
 
 server.on("error", (err) => {
   console.error("Server listen error:", err);
-  process.exit(1);
+  const code = err && typeof err === "object" && "code" in err ? String((err as { code?: unknown }).code) : "";
+  if (code === "EADDRINUSE") {
+    console.error("Port 3001 is already in use. Wait for the old process to exit, then pm2 restart backend --update-env");
+  }
 });

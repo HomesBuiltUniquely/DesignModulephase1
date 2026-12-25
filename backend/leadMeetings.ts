@@ -2904,8 +2904,8 @@ export async function listLeadMeetings(
   // keeps a safety valve.
   const clientRange = isIsoDay(opts?.fromIso) && isIsoDay(opts?.toIso);
   const BOARD_ROW_SOFT_CAP = clientRange || scoped || opts?.leadId
-    ? 25000
-    : 8000;
+    ? 6000
+    : 4000;
   // Date-range safe dedupe:
   // - same-day CRM/Pre10 junk → 1 row
   // - multiple Successful (non-DRR) across days → 1 row (Amrutha Nov 4 + Nov 22)
@@ -2984,9 +2984,19 @@ SELECT ranked.*
  ORDER BY ${orderBy}
  LIMIT ${limit}`;
 
+  const runBoardQuery = async (sql: string, values: unknown[]): Promise<Record<string, unknown>[]> => {
+    try {
+      const [boardRows] = await pool.query(sql, values);
+      return boardRows as Record<string, unknown>[];
+    } catch (err) {
+      console.warn("[lead-meetings] board query skipped", err);
+      return [];
+    }
+  };
+
   let rows: Record<string, unknown>[] = [];
   if (opts?.leadId) {
-    const [leadRows] = await pool.query(
+    rows = await runBoardQuery(
       boardSelectDeduped(
         "",
         "ranked.meetingDate ASC, ranked.meetingTime ASC, ranked.id ASC",
@@ -2994,12 +3004,11 @@ SELECT ranked.*
       ),
       queryParams,
     );
-    rows = leadRows as Record<string, unknown>[];
   } else {
     const upcomingFrom = fromIso > todayIso ? fromIso : todayIso;
     let upcoming: Record<string, unknown>[] = [];
     if (upcomingFrom <= toIso) {
-      const [upcomingRows] = await pool.query(
+      upcoming = await runBoardQuery(
         boardSelectDeduped(
           "AND m.meeting_date >= ?",
           "ranked.meetingDate ASC, ranked.meetingTime ASC, ranked.id ASC",
@@ -3007,7 +3016,6 @@ SELECT ranked.*
         ),
         [...queryParams, upcomingFrom],
       );
-      upcoming = upcomingRows as Record<string, unknown>[];
     }
 
     const pastCap = Math.max(0, BOARD_ROW_SOFT_CAP - upcoming.length);
@@ -3016,7 +3024,7 @@ SELECT ranked.*
       const pastTo = addDaysIso(todayIso, -1);
       const pastEnd = pastTo < toIso ? pastTo : toIso;
       if (fromIso <= pastEnd) {
-        const [pastRows] = await pool.query(
+        past = await runBoardQuery(
           boardSelectDeduped(
             "AND m.meeting_date <= ?",
             "ranked.meetingDate DESC, ranked.meetingTime DESC, ranked.id DESC",
@@ -3024,7 +3032,6 @@ SELECT ranked.*
           ),
           [...queryParams, pastEnd],
         );
-        past = pastRows as Record<string, unknown>[];
       }
     }
     rows = [...upcoming, ...past];
