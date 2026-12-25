@@ -7,6 +7,7 @@ import { redirectToLoginPage } from '@/app/lib/externalLoginUrl';
 import { BRANCH_OPTIONS } from '../constants/branches';
 import CustomSelect from '@/app/Components/ui/CustomSelect';
 import { getApiBase } from '@/app/lib/apiBase';
+import { OperationsModuleShell } from '@/app/finance/components/FinanceModuleShell';
 
 const API = getApiBase();
 
@@ -163,10 +164,9 @@ export default function ProjectManagersPage() {
   if (!CAN_ACCESS.has(role)) return null;
 
   return (
-    <div className="min-h-screen bg-slate-100">
-
-      <main className="max-w-5xl mx-auto p-6 sm:p-8 space-y-8">
-        <h1 className="mb-6 text-xl font-bold text-gray-900">Project Managers</h1>
+    <OperationsModuleShell>
+      <div className="space-y-8">
+        <h1 className="finance-title">Project Managers</h1>
         {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{error}</div>}
         {success && (
           <div className="text-sm text-[#32261C] bg-[#DDCDC1]/20 border border-[#DDCDC1] rounded-lg px-3 py-2">
@@ -336,7 +336,7 @@ export default function ProjectManagersPage() {
             )}
           </div>
         </section>
-      </main>
-    </div>
+      </div>
+    </OperationsModuleShell>
   );
 }

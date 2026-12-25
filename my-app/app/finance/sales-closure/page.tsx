@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { getApiBase } from '@/app/lib/apiBase';
-import FinanceRefundsNavLink from '../../Components/FinanceRefundsNavLink';
+import {
+  FinanceAccessDenied,
+  FinanceModuleShell,
+  FinancePageHeader,
+} from '../components/FinanceModuleShell';
 import CustomDatePicker from '@/app/Components/ui/CustomDatePicker';
 
 type PaymentSubmission = {
@@ -477,19 +481,11 @@ export default function FinanceSalesClosurePage() {
 
   const isFinance = role === 'finance' || role === 'admin';
   if (role && !isFinance) {
-    return (
-      <div className="min-h-screen bg-slate-900 p-6">
-        <div className="max-w-3xl mx-auto bg-white rounded-2xl p-6">
-          <h1 className="text-xl font-bold text-gray-900">Sales Closure Payment</h1>
-          <p className="text-sm text-gray-600 mt-2">You don&apos;t have access to this page.</p>
-        </div>
-      </div>
-    );
+    return <FinanceAccessDenied title="Sales Closure — Finance queue" />;
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 p-6">
-      <div className="max-w-6xl mx-auto bg-white rounded-2xl p-6">
+    <FinanceModuleShell>
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h1 className="text-xl font-bold text-gray-900">Sales Closure — Finance queue</h1>
@@ -499,13 +495,6 @@ export default function FinanceSalesClosurePage() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <a
-              href="/finance"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              10% Payment
-            </a>
-            <FinanceRefundsNavLink fromPath="/finance/sales-closure" />
             <button
               type="button"
               onClick={loadLeads}
@@ -514,27 +503,6 @@ export default function FinanceSalesClosurePage() {
             >
               {loading ? 'Loading…' : 'Refresh'}
             </button>
-            <a
-              href="/"
-              title="Home — Design Phase Projects"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
-              aria-label="Home"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-              >
-                <path d="M3 10.5 12 3l9 7.5" />
-                <path d="M5 9.5V21h14V9.5" />
-                <path d="M9 21v-7h6v7" />
-              </svg>
-            </a>
           </div>
         </div>
 
@@ -744,10 +712,10 @@ export default function FinanceSalesClosurePage() {
           </button>
         </div>
 
-        <div className="mt-0 border border-t-0 border-gray-200 rounded-b-2xl overflow-x-auto">
+        <div className="mt-0 border border-t-0 border-gray-200 rounded-b-2xl overflow-hidden">
           {queueTab === 'pending' ? (
             <>
-              <div className="min-w-[1020px] grid grid-cols-12 bg-gray-50 px-4 py-3 text-xs font-semibold text-gray-600">
+              <div className="finance-queue-grid-12 grid grid-cols-12 bg-gray-50 px-4 py-3 text-xs font-semibold text-gray-600">
                 <div className="col-span-1">ID</div>
                 <div className="col-span-2">Customer</div>
                 <div className="col-span-2">Payment / 10%</div>
@@ -770,7 +738,7 @@ export default function FinanceSalesClosurePage() {
                   return (
                     <div
                       key={l.id}
-                      className="min-w-[1020px] grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-start gap-1"
+                      className="finance-queue-grid-12 grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-start gap-1"
                     >
                       <div className="col-span-1 text-sm font-semibold text-gray-900">{l.id}</div>
                       <div className="col-span-2 text-sm text-gray-800">
@@ -850,7 +818,7 @@ export default function FinanceSalesClosurePage() {
             </>
           ) : queueTab === 'auto_approved' ? (
             <>
-              <div className="min-w-[980px] grid grid-cols-12 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
+              <div className="finance-queue-grid-12 grid grid-cols-12 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900">
                 <div className="col-span-1">ID</div>
                 <div className="col-span-2">Customer</div>
                 <div className="col-span-2">Paid / 10%</div>
@@ -870,7 +838,7 @@ export default function FinanceSalesClosurePage() {
                   return (
                     <div
                       key={l.id}
-                      className="min-w-[980px] grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-start gap-1 bg-white"
+                      className="finance-queue-grid-12 grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-start gap-1 bg-white"
                     >
                       <div className="col-span-1 text-sm font-semibold text-gray-900">{l.id}</div>
                       <div className="col-span-2 text-sm text-gray-800">
@@ -920,7 +888,7 @@ export default function FinanceSalesClosurePage() {
             </>
           ) : (
             <>
-              <div className="min-w-[900px] grid grid-cols-12 bg-[#DDCDC1]/20 px-4 py-3 text-xs font-semibold text-[#32261C]">
+              <div className="finance-queue-grid-12 grid grid-cols-12 bg-[#DDCDC1]/20 px-4 py-3 text-xs font-semibold text-[#32261C]">
                 <div className="col-span-1">ID</div>
                 <div className="col-span-3">Customer</div>
                 <div className="col-span-2">10% paid</div>
@@ -941,7 +909,7 @@ export default function FinanceSalesClosurePage() {
                   return (
                     <div
                       key={l.id}
-                      className="min-w-[900px] grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-center gap-1 bg-white hover:bg-gray-50"
+                      className="finance-queue-grid-12 grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-center gap-1 bg-white hover:bg-gray-50"
                     >
                       <div className="col-span-1 text-sm font-semibold text-gray-900">{l.id}</div>
                       <div className="col-span-3 text-sm font-medium text-gray-800 truncate">
@@ -1178,7 +1146,6 @@ export default function FinanceSalesClosurePage() {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </FinanceModuleShell>
   );
 }

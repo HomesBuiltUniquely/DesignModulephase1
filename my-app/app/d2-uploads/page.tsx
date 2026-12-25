@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { getApiBase } from '@/app/lib/apiBase';
 import type { D2UploadAsRole } from '@/app/lib/d2UploadLabels';
 import D2UploadConfirmModal from '@/app/Leads/[id]/components/popups/D2UploadConfirmModal';
+import { OperationsAccessDenied, OperationsModuleShell } from '@/app/finance/components/FinanceModuleShell';
 
 type LeadRow = {
     id: number;
@@ -148,19 +149,12 @@ export default function D2UploadsPage() {
 
     const canAccess = ['senior_project_manager', 'project_manager', 'admin', 'operation_manager'].includes(role || '');
     if (role && !canAccess) {
-        return (
-            <div className="min-h-screen bg-slate-900 p-6">
-                <div className="max-w-3xl mx-auto bg-white rounded-2xl p-6">
-                    <h1 className="text-xl font-bold text-gray-900">D2 Uploads</h1>
-                    <p className="text-sm text-gray-600 mt-2">You don’t have access to this page.</p>
-                </div>
-            </div>
-        );
+        return <OperationsAccessDenied title="D2 Uploads" />;
     }
 
     return (
-        <div className="min-h-screen bg-slate-900 p-6">
-            <div className="max-w-5xl mx-auto bg-white rounded-2xl p-6 space-y-8">
+        <OperationsModuleShell>
+            <div className="space-y-8">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div>
                         <h1 className="text-xl font-bold text-gray-900">D2 Uploads</h1>
@@ -292,6 +286,6 @@ export default function D2UploadsPage() {
                 onCancel={cancelPendingUpload}
                 onConfirm={confirmUpload}
             />
-        </div>
+        </OperationsModuleShell>
     );
 }

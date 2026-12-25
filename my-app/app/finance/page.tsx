@@ -3,11 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { getApiBase } from '@/app/lib/apiBase';
-import FinanceRefundsNavLink from '../Components/FinanceRefundsNavLink';
 import { isFinance10ApprovalOverdue, type QueueTimelineFields } from '@/app/Leads/[id]/lib/queueOverdueHighlight';
 import FinancePaymentDetailsCard, {
   type FinancePaymentDetail,
 } from './components/FinancePaymentDetailsCard';
+import {
+  FinanceAccessDenied,
+  FINANCE_QUEUE_QUICK_NAV,
+  FinanceModuleShell,
+  FinancePageHeader,
+  financeQueueTabClass,
+} from './components/FinanceModuleShell';
 
 type FinanceLead = QueueTimelineFields & {
   id: number;
@@ -199,97 +205,54 @@ export default function Finance10pPage() {
 
   const isFinance = role === 'finance' || role === 'admin';
   if (role && !isFinance) {
-    return (
-      <div className="min-h-screen bg-slate-900 p-6">
-        <div className="max-w-3xl mx-auto bg-white rounded-2xl p-6">
-          <h1 className="text-xl font-bold text-gray-900">10% Payment</h1>
-          <p className="text-sm text-gray-600 mt-2">You don&apos;t have access to this page.</p>
-        </div>
-      </div>
-    );
+    return <FinanceAccessDenied title="10% Payment" />;
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 p-6">
-      <div className="max-w-5xl mx-auto bg-white rounded-2xl p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">10% Payment</h1>
-            <p className="text-sm text-gray-600 mt-1">
-              Project team uploads screenshots in the lead; you can view them here, then approve. You can also upload
-              (e.g. if received offline). Approved leads move to the next stage.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <a
-              href="/finance/sales-closure"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              Sales Closure
-            </a>
-            <FinanceRefundsNavLink fromPath="/finance" />
-            <a
-              href="/finance/40"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              40% Payment
-            </a>
-            <button
-              type="button"
-              onClick={loadLeads}
-              disabled={loading}
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50 disabled:opacity-60"
-            >
-              {loading ? 'Loading…' : 'Refresh'}
-            </button>
-          </div>
-        </div>
+    <FinanceModuleShell>
+        <FinancePageHeader
+          title="10% Payment"
+          description="Project team uploads screenshots in the lead; you can view them here, then approve. You can also upload (e.g. if received offline). Approved leads move to the next stage."
+          onRefresh={() => void loadLeads()}
+          loading={loading}
+          quickNav={FINANCE_QUEUE_QUICK_NAV}
+        />
 
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="finance-queue-tabs">
           <button
             type="button"
             onClick={() => setQueueTab('pending')}
-            className={`px-3 py-1.5 rounded-lg text-sm font-semibold border ${
-              queueTab === 'pending' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-gray-700 border-gray-300'
-            }`}
+            className={financeQueueTabClass(queueTab === 'pending', 'pending')}
           >
             Pending (manual)
           </button>
           <button
             type="button"
             onClick={() => setQueueTab('approved_history')}
-            className={`px-3 py-1.5 rounded-lg text-sm font-semibold border ${
-              queueTab === 'approved_history'
-                ? 'bg-[#32261C] text-white border-[#32261C]'
-                : 'bg-white text-gray-700 border-gray-300'
-            }`}
+            className={financeQueueTabClass(queueTab === 'approved_history', 'history')}
           >
             Approved history (manual)
           </button>
           <button
             type="button"
             onClick={() => setQueueTab('auto_approved')}
-            className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
-              queueTab === 'auto_approved'
-                ? 'bg-[#FF6B6B] text-white border-[#FF6B6B] hover:bg-[#EF0101] hover:border-[#EF0101]'
-                : 'bg-[#FFE4E4] text-[#C62828] border-[#FFB4B4] hover:bg-[#FF6B6B] hover:text-white hover:border-[#FF6B6B]'
-            }`}
+            className={financeQueueTabClass(queueTab === 'auto_approved', 'easebuzz')}
           >
             Auto-approved (Easebuzz)
           </button>
         </div>
 
-        {error && <div className="text-sm text-red-600 mt-4">{error}</div>}
+        {error && <div className="finance-error">{error}</div>}
 
-        <div className="mt-5 border border-gray-200 rounded-2xl overflow-hidden">
-          <div className="grid grid-cols-12 bg-gray-50 px-4 py-3 text-xs font-semibold text-gray-600">
-            <div className="col-span-2">Lead ID</div>
-            <div className="col-span-2">Lead name</div>
-            <div className="col-span-2">Status</div>
-            <div className="col-span-2">Approved history (manual)</div>
-            <div className="col-span-2 text-right">View</div>
-            <div className="col-span-1 text-right">Upload</div>
-            <div className="col-span-1 text-right">Approve</div>
+        <div className="finance-table-wrap">
+          <div className="finance-table-head finance-payment-queue-grid">
+            <div>Lead ID</div>
+            <div>Lead name</div>
+            <div>Status</div>
+            <div>Approved history (manual)</div>
+            <div>View</div>
+            <div>Upload</div>
+            <div>Approve</div>
           </div>
           {leads.length === 0 ? (
             <div className="px-4 py-6 text-sm text-gray-600">
@@ -326,19 +289,19 @@ export default function Finance10pPage() {
               return (
                 <div
                   key={l.id}
-                  className={`grid grid-cols-12 px-4 py-3 border-t border-gray-200 items-center gap-2 ${
-                    approvalOverdue ? 'bg-[#EF0101]/10 ring-1 ring-inset ring-[#EF0101]/25' : ''
+                  className={`finance-table-row finance-payment-queue-grid ${
+                    approvalOverdue ? 'bg-[var(--finance-accent)]/10 ring-1 ring-inset ring-[var(--finance-accent)]/25' : ''
                   }`}
                 >
-                  <div className="col-span-2 text-sm font-semibold text-gray-900">
+                  <div className="text-sm font-semibold text-gray-900">
                     <a href={`/Leads/${l.id}`} className="text-[#32261C] hover:underline">
                       {l.id}
                     </a>
                   </div>
-                  <div className="col-span-2 text-sm text-gray-800 truncate" title={l.projectName}>
+                  <div className="text-sm text-gray-800 truncate" title={l.projectName}>
                     {l.projectName}
                   </div>
-                  <div className="col-span-2 text-sm">
+                  <div className="text-sm">
                     <span
                       className={
                         isAuto
@@ -361,7 +324,7 @@ export default function Finance10pPage() {
                             : l.status}
                     </span>
                   </div>
-                  <div className="col-span-2 text-xs text-gray-700 leading-snug">
+                  <div className="text-xs text-gray-700 leading-snug">
                     {isAuto || isHistory ? (
                       <>
                         <div className="font-semibold text-gray-900">
@@ -373,28 +336,28 @@ export default function Finance10pPage() {
                       <span className="text-gray-400">—</span>
                     )}
                   </div>
-                  <div className="col-span-2 text-right">
+                  <div className="finance-table-cell-action">
                     <button
                       type="button"
                       onClick={() => onViewScreenshots(l.id)}
-                      className="px-3 py-2 rounded-lg border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                      className="finance-btn finance-btn-outline"
                     >
                       {isAuto ? 'View' : 'View screenshots'}
                     </button>
                   </div>
-                  <div className="col-span-1 text-right">
+                  <div className="finance-table-cell-action">
                     {!isAuto && !isHistory && (
                       <button
                         type="button"
                         onClick={() => onUploadClick(l.id)}
                         disabled={!sessionId || busyUpload}
-                        className="px-3 py-2 rounded-lg bg-[#00B0ED] text-white text-sm font-semibold hover:bg-[#00B0ED]/90 disabled:opacity-60"
+                        className="finance-btn finance-btn-upload disabled:opacity-60"
                       >
                         {busyUpload ? '…' : 'Upload'}
                       </button>
                     )}
                   </div>
-                  <div className="col-span-1 text-right">
+                  <div className="finance-table-cell-action">
                     {isAuto ? (
                       <span className="text-[10px] text-emerald-700 font-medium">Easebuzz</span>
                     ) : isHistory ? (
@@ -404,7 +367,7 @@ export default function Finance10pPage() {
                         type="button"
                         onClick={() => onApprove(l.id)}
                         disabled={!l.canApprove || busyApprove || !sessionId}
-                        className="px-3 py-2 rounded-lg bg-[#EF0101] text-white text-sm font-semibold hover:bg-[#EF0101]/90 disabled:opacity-60 disabled:cursor-not-allowed"
+                        className="finance-btn finance-btn-primary disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {busyApprove ? '…' : 'Approve'}
                       </button>
@@ -426,11 +389,11 @@ export default function Finance10pPage() {
 
         {viewLeadId != null && (
           <div
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+            className="finance-modal-overlay fixed inset-0 flex items-center justify-center z-50 p-4"
             onClick={() => setViewLeadId(null)}
           >
             <div
-              className="bg-white rounded-xl shadow-xl max-w-lg w-full max-h-[80vh] overflow-hidden flex flex-col"
+              className="finance-modal-panel shadow-xl max-w-lg w-full max-h-[80vh] overflow-hidden flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-4 py-3 border-b border-gray-200 flex items-center justify-between">
@@ -495,7 +458,6 @@ export default function Finance10pPage() {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </FinanceModuleShell>
   );
 }

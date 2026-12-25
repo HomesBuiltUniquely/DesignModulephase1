@@ -1871,26 +1871,12 @@ export default function Dashboard() {
                     <p className="text-gray-600 mb-6">
                         As finance, you can only upload payment screenshots and approve 10% and 40% payments. You do not have access to the full project list or lead details.
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                        <a
-                            href="/finance/sales-closure"
-                            className="inline-flex items-center gap-2 px-5 py-3 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50"
-                        >
-                            Sales Closure
-                        </a>
-                        <a
-                            href="/finance"
-                            className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#EF0101] text-white font-semibold hover:bg-[#EF0101]"
-                        >
-                            10% Payment
-                        </a>
-                        <a
-                            href="/finance/40"
-                            className="inline-flex items-center gap-2 px-5 py-3 rounded-lg border border-gray-300 text-gray-700 font-semibold hover:bg-gray-50"
-                        >
-                            40% Payment
-                        </a>
-                    </div>
+                    <a
+                        href="/finance"
+                        className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#EF0101] text-white font-semibold hover:bg-[#EF0101]"
+                    >
+                        Go to 10% Payment
+                    </a>
                 </div>
             </div>
         );

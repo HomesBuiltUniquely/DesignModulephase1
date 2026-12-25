@@ -4,6 +4,12 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '../../auth/AuthContext';
 import { getApiBase } from '@/app/lib/apiBase';
+import {
+  FinanceAccessDenied,
+  FinanceModuleShell,
+  FinancePageHeader,
+} from '../components/FinanceModuleShell';
+import '../components/finance-ui.css';
 
 type QueueTab = 'pending' | 'approved';
 
@@ -134,96 +140,41 @@ function FinanceRefundsPageInner() {
   };
 
   if (role && !isFinance) {
-    return (
-      <div className="min-h-screen bg-slate-900 p-6">
-        <div className="max-w-3xl mx-auto bg-white rounded-2xl p-6">
-          <div className="flex items-start justify-between gap-3">
-            <h1 className="text-xl font-bold text-gray-900">Refunds</h1>
-            <button
-              type="button"
-              onClick={goBack}
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              Back
-            </button>
-          </div>
-          <p className="text-sm text-gray-600 mt-2">You don&apos;t have access to this page.</p>
-        </div>
-      </div>
-    );
+    return <FinanceAccessDenied title="Refunds" />;
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 p-6">
-      <div className="max-w-6xl mx-auto bg-white rounded-2xl p-6">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-3">
-              <h1 className="text-xl font-bold text-gray-900">Refunds</h1>
-              <button
-                type="button"
-                onClick={goBack}
-                className="shrink-0 px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-              >
-                Back
-              </button>
-            </div>
-            <p className="text-sm text-gray-600 mt-1 max-w-2xl">
-              CRM Booking &amp; Token cancellation refunds. Approve pending items; approved history is kept
-              separately.
-            </p>
-          </div>
-        </div>
+    <FinanceModuleShell>
+        <FinancePageHeader
+          title="Refunds"
+          description="CRM Booking & Token cancellation refunds. Approve pending items; approved history is kept separately."
+          onRefresh={() => void loadRefunds()}
+          loading={loading}
+        />
 
-        <div className="mt-4 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex gap-2 flex-wrap">
+        <div className="finance-queue-tabs">
             <button
               type="button"
               onClick={() => setQueueTab('pending')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold ${
-                queueTab === 'pending' ? 'bg-[#EF0101] text-white' : 'border border-gray-300 hover:bg-gray-50'
-              }`}
+              className={
+                queueTab === 'pending'
+                  ? 'finance-queue-tab finance-queue-tab-pending'
+                  : 'finance-queue-tab'
+              }
             >
               Pending approval
             </button>
             <button
               type="button"
               onClick={() => setQueueTab('approved')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold ${
-                queueTab === 'approved' ? 'bg-[#EF0101] text-white' : 'border border-gray-300 hover:bg-gray-50'
-              }`}
+              className={
+                queueTab === 'approved'
+                  ? 'finance-queue-tab finance-queue-tab-history'
+                  : 'finance-queue-tab'
+              }
             >
               Approved history
             </button>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <a
-              href="/finance"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              10% Payment
-            </a>
-            <a
-              href="/finance/sales-closure"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              Sales Closure
-            </a>
-            <a
-              href="/finance/40"
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50"
-            >
-              40% Payment
-            </a>
-            <button
-              type="button"
-              onClick={() => void loadRefunds()}
-              disabled={loading}
-              className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-semibold hover:bg-gray-50 disabled:opacity-60"
-            >
-              {loading ? 'Loading…' : 'Refresh'}
-            </button>
-          </div>
         </div>
 
         <div className="mt-4 p-4 rounded-xl border border-[#EF0101]/30 bg-[#EF0101]/5/60 flex flex-wrap gap-3 items-end">
@@ -237,16 +188,12 @@ function FinanceRefundsPageInner() {
               className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => void loadRefunds()}
-            className="px-4 py-2 rounded-lg bg-[#EF0101] text-white text-sm font-semibold hover:bg-[#EF0101]/90"
-          >
+          <button type="button" onClick={() => void loadRefunds()} className="finance-btn finance-btn-primary">
             Apply
           </button>
         </div>
 
-        {error && <div className="text-sm text-red-600 mt-4">{error}</div>}
+        {error && <div className="finance-error">{error}</div>}
 
         <div className="mt-5 border border-gray-200 rounded-2xl overflow-x-auto">
           <div
@@ -338,8 +285,7 @@ function FinanceRefundsPageInner() {
             ))
           )}
         </div>
-      </div>
-    </div>
+    </FinanceModuleShell>
   );
 }
 
@@ -347,8 +293,10 @@ export default function FinanceRefundsPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-900 p-6 flex items-center justify-center">
-          <p className="text-white text-sm">Loading refunds…</p>
+        <div className="finance-module flex items-center justify-center">
+          <p className="text-sm" style={{ color: 'var(--finance-text-muted)' }}>
+            Loading refunds…
+          </p>
         </div>
       }
     >

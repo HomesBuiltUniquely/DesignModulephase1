@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "../auth/AuthContext";
 import { buildAuthHeaders, getApiBase } from "../lib/apiBase";
@@ -20,6 +21,17 @@ import {
   useDashboardQueueCache,
 } from "./DashboardQueueCache";
 import { SideDashboard, SideDashboardStatus } from "../Enums/Enums";
+import {
+  getFinanceNavLinks,
+  getOperationsRegistrationLinks,
+  getOperationsWorkflowLinks,
+  isFinanceModulePath,
+  isOperationsWorkflowPath,
+  resolveOperationsHeaderPage,
+} from "../lib/designErpNav";
+import type { DesignErpNavLink } from "../lib/designErpNav";
+import FinanceEveningScene from "../finance/components/FinanceEveningScene";
+import "../finance/components/finance-ui.css";
 
 const BARE_PREFIXES = [
   "/login",
@@ -84,7 +96,19 @@ const HEADER_PAGES: Record<string, string> = {
   "/project-managers": "Project Managers",
 };
 
-function resolveHeaderCrumb(pathname: string, phase: string, status: string) {
+function resolveHeaderCrumb(
+  pathname: string,
+  phase: string,
+  status: string,
+  operationsWorkflowLinks: DesignErpNavLink[],
+) {
+  if (pathname.startsWith("/finance")) {
+    return { section: "Finance", page: HEADER_PAGES[pathname] || "Finance" };
+  }
+  const opsPage = resolveOperationsHeaderPage(pathname, operationsWorkflowLinks);
+  if (opsPage) {
+    return { section: "Operations", page: opsPage };
+  }
   if (pathname === "/") {
     const phaseSet = phase !== SideDashboard.All_Projects;
     const statusSet = status !== SideDashboardStatus.All_Statuses;
@@ -97,7 +121,6 @@ function resolveHeaderCrumb(pathname: string, phase: string, status: string) {
   if (pathname.startsWith("/leaderboard")) return { section: MODULE_NAME, page: "Leaderboard" };
   if (pathname.startsWith("/profile")) return { section: MODULE_NAME, page: "Profile" };
   if (pathname.startsWith("/admin")) return { section: MODULE_NAME, page: "Admin Panel" };
-  if (pathname.startsWith("/finance")) return { section: MODULE_NAME, page: "Finance" };
   const segment = pathname.split("/").filter(Boolean).pop() || "Dashboard";
   const page = segment
     .split("-")
@@ -106,10 +129,14 @@ function resolveHeaderCrumb(pathname: string, phase: string, status: string) {
   return { section: MODULE_NAME, page };
 }
 
-function HeaderContext() {
+function HeaderContext({
+  operationsWorkflowLinks,
+}: {
+  operationsWorkflowLinks: DesignErpNavLink[];
+}) {
   const pathname = usePathname();
   const { phase, status } = useWorkspaceFilters();
-  const { section, page } = resolveHeaderCrumb(pathname, phase, status);
+  const { section, page } = resolveHeaderCrumb(pathname, phase, status, operationsWorkflowLinks);
 
   return (
     <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -195,48 +222,14 @@ export default function DesignAppShell({ children }: { children: React.ReactNode
     return <>{children}</>;
   }
 
-  const financeLinks =
-    role === "finance" || role === "admin"
-      ? [
-        { href: "/finance", label: "10% Payment" },
-        { href: "/finance/refunds", label: "Refunds" },
-        { href: "/finance/sales-closure", label: "Sales Closure" },
-        { href: "/finance/40", label: "40% Payment" },
-      ]
-      : [];
-  const operationLinks = [
-    ...(role === "territorial_design_manager" || role === "deputy_general_manager"
-      ? [{ href: "/tdm/register", label: "Register DM / Designer" }]
-      : []),
-    ...(role === "territorial_design_manager"
-      ? [{ href: "/admin/manage-users", label: "Manage Design Roles" }]
-      : []),
-    ...(role === "deputy_general_manager"
-      ? [{ href: "/admin/create-tdm", label: "Create TDM" }]
-      : []),
-    ...(role === "dqc_manager"
-      ? [{ href: "/dqc-manager/register", label: "Register DQE" }]
-      : []),
-    ...(role === "mmt_manager"
-      ? [{ href: "/mmt-manager/register", label: "Register MMT Executive" }]
-      : []),
-    ...(role === "mmt_manager" || role === "admin"
-      ? [{ href: "/mmt-manager/d1-requests", label: "D1 Requests" }]
-      : []),
-    ...(role === "mmt_manager" || role === "mmt_executive"
-      ? [{ href: "/mmt", label: "D1 Uploads" }]
-      : []),
-    ...(role === "senior_project_manager" || role === "project_manager" || role === "admin" || role === "operation_manager"
-      ? [{ href: "/d2-uploads", label: "D2 Uploads" }]
-      : []),
-    ...(role === "operation_manager"
-      ? [
-        { href: "/mmt", label: "D1 Uploads" },
-        { href: "/project-managers", label: "Project Managers" },
-      ]
-      : []),
-  ];
+  const financeLinks = getFinanceNavLinks(role);
+  const operationsWorkflowLinks = getOperationsWorkflowLinks(role);
+  const operationsRegistrationLinks = getOperationsRegistrationLinks(role);
   const hallwayUrl = hallwayHomeUrl();
+  const showModuleEveningBackdrop =
+    isFinanceModulePath(pathname) ||
+    (operationsWorkflowLinks.length > 0 &&
+      isOperationsWorkflowPath(pathname, operationsWorkflowLinks));
 
   return (
     <WorkspaceFilterProvider>
@@ -246,11 +239,12 @@ export default function DesignAppShell({ children }: { children: React.ReactNode
             role={role}
             appointmentUnread={appointmentUnread}
             financeLinks={financeLinks}
-            operationLinks={operationLinks}
+            operationsWorkflowLinks={operationsWorkflowLinks}
+            operationsRegistrationLinks={operationsRegistrationLinks}
           />
           <div className="flex min-w-0 flex-1 flex-col">
             <header className="sticky top-0 z-40 flex h-[57px] items-center justify-between gap-3 border-b border-[var(--border-color)] bg-[var(--card-bg)]/90 px-4 shadow-sm backdrop-blur-sm">
-              <HeaderContext />
+              <HeaderContext operationsWorkflowLinks={operationsWorkflowLinks} />
               <div className="flex shrink-0 items-center gap-3">
                 {isDesignManager && sessionId ? (
                   <button
@@ -268,6 +262,8 @@ export default function DesignAppShell({ children }: { children: React.ReactNode
                   hallwayUrl={hallwayUrl}
                   hallwayUser={user}
                   hallwaySessionId={sessionId}
+                  financeLinks={financeLinks}
+                  operationsWorkflowLinks={operationsWorkflowLinks}
                   showAdmin={role === "admin"}
                 />
                 <div className="flex items-center gap-2">
@@ -285,7 +281,24 @@ export default function DesignAppShell({ children }: { children: React.ReactNode
                 <LogoutButton />
               </div>
             </header>
-            <div className="min-w-0 flex-1">{children}</div>
+            <div
+              className={
+                showModuleEveningBackdrop
+                  ? "module-evening-panel flex min-h-0 min-w-0 flex-1 flex-col"
+                  : "min-w-0 flex-1"
+              }
+            >
+              {showModuleEveningBackdrop ? <FinanceEveningScene /> : null}
+              <div
+                className={
+                  showModuleEveningBackdrop
+                    ? "relative z-[1] flex min-h-0 min-w-0 flex-1 flex-col"
+                    : "min-w-0 flex-1"
+                }
+              >
+                {children}
+              </div>
+            </div>
           </div>
         </div>
         {appointmentOpen && sessionId && isDesignManager ? (

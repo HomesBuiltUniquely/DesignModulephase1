@@ -22,6 +22,10 @@ export default function DashboardGuard() {
     if (pathname === '/login' || pathname === '/auth/accept') return;
     if (!user) {
       redirectToLoginPage();
+      return;
+    }
+    if (pathname === '/' && (user.role || '').toLowerCase() === 'finance') {
+      router.replace('/finance');
     }
   }, [user, loading, pathname, router]);
 

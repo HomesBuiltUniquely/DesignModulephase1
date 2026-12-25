@@ -1,8 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "../lib/apiBase";
+import type { DesignErpNavLink } from "../lib/designErpNav";
+import {
+  getFinanceDefaultHref,
+  getOperationsWorkflowDefaultHref,
+  isFinanceModulePath,
+  isOperationsWorkflowPath,
+} from "../lib/designErpNav";
 
 type HallwayUser = { email?: string | null; name?: string | null; role?: string | null };
 
@@ -10,6 +18,8 @@ type Props = {
   hallwayUrl: string;
   hallwayUser?: HallwayUser | null;
   hallwaySessionId?: string | null;
+  financeLinks: DesignErpNavLink[];
+  operationsWorkflowLinks: DesignErpNavLink[];
   showAdmin: boolean;
 };
 
@@ -70,18 +80,32 @@ export default function AppSwitcher({
   hallwayUrl,
   hallwayUser,
   hallwaySessionId,
+  financeLinks,
+  operationsWorkflowLinks,
   showAdmin,
 }: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const financeActive = useMemo(() => isFinanceModulePath(pathname), [pathname]);
+  const operationsActive = useMemo(
+    () => isOperationsWorkflowPath(pathname, operationsWorkflowLinks),
+    [operationsWorkflowLinks, pathname],
+  );
+
+  const closePopover = () => {
+    setOpen(false);
+  };
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) closePopover();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") closePopover();
     };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey);
@@ -113,19 +137,49 @@ export default function AppSwitcher({
               aria-label="Hallway"
               className={tileClass}
               onClick={() => {
-                setOpen(false);
+                closePopover();
                 window.open(hallwayHomeTarget(hallwayUrl, hallwayUser, hallwaySessionId), "_blank", "noopener");
               }}
             >
               <SwitcherGlyph src="/icons/switcher-hallway.png" />
             </button>
+            {financeLinks.length > 0 ? (
+              <button
+                type="button"
+                title="Finance"
+                aria-label="Finance"
+                aria-pressed={financeActive}
+                className={tileClass}
+                onClick={() => {
+                  closePopover();
+                  router.push(getFinanceDefaultHref());
+                }}
+              >
+                <SwitcherGlyph src="/icons/switcher-finance.png?v=2" />
+              </button>
+            ) : null}
+            {operationsWorkflowLinks.length > 0 ? (
+              <button
+                type="button"
+                title="Operations"
+                aria-label="Operations"
+                aria-pressed={operationsActive}
+                className={tileClass}
+                onClick={() => {
+                  closePopover();
+                  router.push(getOperationsWorkflowDefaultHref(operationsWorkflowLinks));
+                }}
+              >
+                <SwitcherGlyph src="/icons/switcher-operations.png?v=2" />
+              </button>
+            ) : null}
             {showAdmin ? (
               <Link
                 href="/admin"
                 title="Admin"
                 aria-label="Admin"
                 className={tileClass}
-                onClick={() => setOpen(false)}
+                onClick={() => closePopover()}
               >
                 <SwitcherGlyph src="/icons/switcher-admin.png?v=2" />
               </Link>

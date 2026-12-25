@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { getApiBase } from '@/app/lib/apiBase';
+import { OperationsAccessDenied, OperationsModuleShell } from '@/app/finance/components/FinanceModuleShell';
 
 type LeadRow = {
     id: number;
@@ -105,19 +106,11 @@ export default function MmtUploadsPage() {
 
     const isMmt = ['mmt', 'mmt_manager', 'mmt_executive', 'operation_manager'].includes(role || '');
     if (role && !isMmt) {
-        return (
-            <div className="min-h-screen bg-slate-900 p-6">
-                <div className="max-w-3xl mx-auto bg-white rounded-2xl p-6">
-                    <h1 className="text-xl font-bold text-gray-900">MMT Uploads</h1>
-                    <p className="text-sm text-gray-600 mt-2">You don’t have access to this page.</p>
-                </div>
-            </div>
-        );
+        return <OperationsAccessDenied title="MMT Uploads" />;
     }
 
     return (
-        <div className="min-h-screen bg-slate-900 p-6">
-            <div className="max-w-5xl mx-auto bg-white rounded-2xl p-6">
+        <OperationsModuleShell>
                 <div className="flex items-start justify-between gap-3">
                     <div>
                         <h1 className="text-xl font-bold text-gray-900">
@@ -221,14 +214,13 @@ export default function MmtUploadsPage() {
                     className="hidden"
                     onChange={onZipSelected}
                 />
-            </div>
 
             {toast && (
                 <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-gray-800 text-white text-base font-medium px-8 py-4 rounded-lg shadow-2xl z-[9999] text-center max-w-md">
                     {toast}
                 </div>
             )}
-        </div>
+        </OperationsModuleShell>
     );
 }
 
