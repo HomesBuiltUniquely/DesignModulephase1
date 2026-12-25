@@ -83,6 +83,67 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
+/** Collapsible nav group (Design sidebar — Operations / registration + workflow links). */
+function SidebarGroup({
+  label,
+  links,
+  pathname,
+  railOpen,
+  expanded,
+  onToggle,
+  rowClass,
+  icon,
+}: {
+  label: string;
+  links: DesignErpNavLink[];
+  pathname: string;
+  railOpen: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  rowClass: (active: boolean) => string;
+  icon: React.ReactNode;
+}) {
+  const groupActive = links.some((item) => pathMatchesNavLink(pathname, item.href));
+  return (
+    <>
+      <div className={`${rowClass(groupActive)} pr-2`}>
+        <button type="button" title={label} className="flex min-w-0 flex-1 items-center gap-3" onClick={onToggle}>
+          <Icon>{icon}</Icon>
+          <span className={railOpen ? "truncate" : "sr-only"}>{label}</span>
+        </button>
+        {railOpen ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? `Hide ${label}` : `Show ${label}`}
+            onClick={onToggle}
+            className={chevronButtonClass}
+          >
+            <Chevron open={expanded} />
+          </button>
+        ) : null}
+      </div>
+      {railOpen && expanded ? (
+        <div className="mb-1 ml-4 space-y-1 border-l border-[var(--border-color)] pl-2">
+          {links.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`block rounded-lg px-3 py-2 text-sm font-semibold ${
+                pathMatchesNavLink(pathname, item.href)
+                  ? "text-[var(--brand-primary)]"
+                  : "text-[var(--foreground)]/80 hover:bg-[var(--hover-bg)]"
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function SectionToggle({
   label,
   open,
@@ -121,6 +182,7 @@ export default function DesignSidebar({
   const [phasesOpen, setPhasesOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [operationsOpen, setOperationsOpen] = useState(false);
   useEffect(() => {
     const media = window.matchMedia("(hover: hover) and (pointer: fine)");
     const apply = () => setCanHover(media.matches);
@@ -207,6 +269,11 @@ export default function DesignSidebar({
       : sidebarMode === "operations_workflow"
         ? "Operations module"
         : "Design module";
+
+  const designOperationsLinks: DesignErpNavLink[] = [
+    ...operationsRegistrationLinks,
+    ...operationsWorkflowLinks,
+  ];
 
   return (
     <aside
@@ -413,19 +480,29 @@ export default function DesignSidebar({
           </Link>
         ) : null}
 
-        {operationsRegistrationLinks.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            title={item.label}
-            className={rowClass(pathMatchesNavLink(pathname, item.href))}
-          >
-            <Icon>
-              <ModuleNavIcon href={item.href} />
-            </Icon>
-            <span className={open ? "truncate" : "sr-only"}>{item.label}</span>
-          </Link>
-        ))}
+        {designOperationsLinks.length > 0 ? (
+          <SidebarGroup
+            label="Operations"
+            links={designOperationsLinks}
+            pathname={pathname}
+            railOpen={open}
+            expanded={operationsOpen}
+            onToggle={() => {
+              if (!canHover) setOpen(true);
+              setOperationsOpen((value) => !value);
+            }}
+            rowClass={rowClass}
+            icon={
+              <svg {...iconProps}>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M8 4h10a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H8M5 4h.01M5 9h.01M5 14h.01M5 19h.01M9 8h6M9 12h6M9 16h4"
+                />
+              </svg>
+            }
+          />
+        ) : null}
 
         {showAppointments ? (
           <Link
